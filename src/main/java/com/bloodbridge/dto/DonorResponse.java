@@ -15,5 +15,8 @@ public record DonorResponse(
         String locality,
         boolean availability,
         boolean active,
-        boolean contactConsent) {
+        boolean contactConsent,
+        Double latitude,
+        Double longitude,
+        boolean profileDetailsConsent) {
 }

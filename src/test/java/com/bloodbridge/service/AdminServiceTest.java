@@ -9,6 +9,7 @@ import com.bloodbridge.exception.ApiException;
 import com.bloodbridge.repository.AdminAuditLogRepository;
 import com.bloodbridge.repository.BloodRequestRepository;
 import com.bloodbridge.repository.DonorRepository;
+import com.bloodbridge.repository.DonorConnectionRepository;
 import com.bloodbridge.repository.NotificationRepository;
 import com.bloodbridge.repository.ProfileRepository;
 import com.bloodbridge.security.AuthUser;
@@ -28,15 +29,17 @@ import static org.mockito.Mockito.*;
 class AdminServiceTest {
 
     private final DonorRepository donorRepository = mock(DonorRepository.class);
+    private final DonorConnectionRepository connectionRepository = mock(DonorConnectionRepository.class);
     private final BloodRequestRepository requestRepository = mock(BloodRequestRepository.class);
     private final ProfileRepository profileRepository = mock(ProfileRepository.class);
     private final AdminAuditLogRepository auditRepository = mock(AdminAuditLogRepository.class);
     private final NotificationRepository notificationRepository = mock(NotificationRepository.class);
     private final NotificationService notificationService = new NotificationService(notificationRepository);
     private final BloodRequestService requestService = new BloodRequestService(
-            requestRepository, profileRepository, notificationService);
-    private final AdminService service = new AdminService(profileRepository, donorRepository, requestRepository,
-            requestService, auditRepository, notificationService);
+            requestRepository, connectionRepository, profileRepository, notificationService,
+            new DonationCooldownService(90));
+    private final AdminService service = new AdminService(profileRepository, donorRepository, connectionRepository,
+            requestRepository, requestService, auditRepository, notificationService);
 
     @org.junit.jupiter.api.BeforeEach
     void setUp() {
@@ -65,9 +68,19 @@ class AdminServiceTest {
         assertThat(donor.isActive()).isFalse();
         assertThat(donor.isAvailable()).isFalse();
         assertThat(donor.hasContactConsent()).isFalse();
+        assertThat(donor.hasProfileDetailsConsent()).isFalse();
         ArgumentCaptor<AdminAuditLog> auditCaptor = ArgumentCaptor.forClass(AdminAuditLog.class);
         verify(auditRepository).save(auditCaptor.capture());
         assertThat(auditCaptor.getValue().getTargetId()).isEqualTo(donorId.toString());
+    }
+
+    @Test
+    void dashboardCountsCompletedConnections() {
+        when(connectionRepository.countByStatusIgnoreCase("completed")).thenReturn(7L);
+
+        var stats = service.dashboard(new AuthUser(UUID.randomUUID(), null, "admin"));
+
+        assertThat(stats.completedDonations()).isEqualTo(7);
     }
 
     @Test
@@ -100,9 +113,9 @@ class AdminServiceTest {
         assertThat(result.totalElements()).isEqualTo(1);
         assertThat(result.page()).isZero();
         assertThat(result.size()).isEqualTo(1);
-        assertThat(com.bloodbridge.dto.DonorResponse.class.getRecordComponents())
+        assertThat(com.bloodbridge.dto.AdminDonorResponse.class.getRecordComponents())
                 .extracting(component -> component.getName())
-                .doesNotContain("phone", "contactNumber");
+                .doesNotContain("phone", "contactNumber", "latitude", "longitude");
     }
 
     @Test
@@ -189,6 +202,29 @@ class AdminServiceTest {
                 .containsEntry("previousStatus", "pending")
                 .containsEntry("status", "fulfilled");
         verify(notificationRepository, times(1)).save(any());
+    }
+
+    @Test
+    void adminCanDeleteExpiredRequestAndTheActionIsAudited() {
+        UUID requestId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        String idempotencyKey = "delete-expired-123";
+        BloodRequest request = request(requestId);
+        request.setStatus("expired");
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(connectionRepository.countByRequestIdAndStatuses(requestId, java.util.List.of("accepted", "completed")))
+                .thenReturn(0L);
+
+        service.deleteExpiredRequest(new AuthUser(adminId, null, "admin"), requestId, idempotencyKey);
+
+        verify(connectionRepository).deleteAllByRequestId(requestId);
+        verify(requestRepository).delete(request);
+        ArgumentCaptor<AdminAuditLog> auditCaptor = ArgumentCaptor.forClass(AdminAuditLog.class);
+        verify(auditRepository).save(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().getAction()).isEqualTo("delete_expired");
+        assertThat(auditCaptor.getValue().getTargetId()).isEqualTo(requestId.toString());
+        assertThat(auditCaptor.getValue().getIdempotencyKey()).isEqualTo(idempotencyKey);
     }
 
     @Test

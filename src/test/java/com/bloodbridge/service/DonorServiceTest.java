@@ -34,7 +34,7 @@ class DonorServiceTest {
         when(donorRepository.save(any(Donor.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         DonorUpsertRequest input = new DonorUpsertRequest("O+", 25, "female",
-                LocalDate.of(2022, 1, 1), true, true, "+1-555-1234", "City", "Locality");
+                LocalDate.of(2022, 1, 1), true, true, "+1-555-1234", "City", "Locality", 40.1, -74.0, true);
         var result = service.createMine(user, input);
 
         assertThat(result.userId()).isEqualTo(userId);
@@ -42,7 +42,29 @@ class DonorServiceTest {
         assertThat(profile.getPhone()).isEqualTo("+1-555-1234");
         assertThat(profile.getCity()).isEqualTo("City");
         assertThat(profile.getLocality()).isEqualTo("Locality");
+        assertThat(result.latitude()).isEqualTo(40.1);
+        assertThat(result.longitude()).isEqualTo(-74.0);
+        assertThat(result.profileDetailsConsent()).isTrue();
         verify(donorRepository).save(any(Donor.class));
+    }
+
+    @Test
+    void profileDetailsConsentCanBeRevokedIndependentlyOfContactConsent() {
+        UUID userId = UUID.randomUUID();
+        Profile profile = new Profile(userId, "Seeker", "seeker@example.com", "seeker");
+        Donor donor = donor(userId, true, true);
+        donor.setProfileDetailsConsent(true);
+        when(profileRepository.findById(userId)).thenReturn(Optional.of(profile));
+        when(donorRepository.findByUserId(userId)).thenReturn(Optional.of(donor));
+        when(profileRepository.save(profile)).thenReturn(profile);
+        when(donorRepository.save(donor)).thenReturn(donor);
+
+        DonorUpsertRequest input = new DonorUpsertRequest("O+", 25, "female", null,
+                true, true, null, null, null, null, null, false);
+        var result = service.updateMine(new AuthUser(userId, null, "seeker"), input);
+
+        assertThat(result.contactConsent()).isTrue();
+        assertThat(result.profileDetailsConsent()).isFalse();
     }
 
     @Test
@@ -53,7 +75,8 @@ class DonorServiceTest {
         when(donorRepository.existsByUserId(userId)).thenReturn(true);
 
         assertThatThrownBy(() -> service.createMine(new AuthUser(userId, null, "seeker"),
-                new DonorUpsertRequest("O+", 30, "other", null, true, true, null, null, null)))
+                new DonorUpsertRequest("O+", 30, "other", null, true, true,
+                        null, null, null, null, null)))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("already exists");
         verify(donorRepository, never()).save(any());
@@ -83,6 +106,34 @@ class DonorServiceTest {
     }
 
     @Test
+    void donorCannotTurnAvailabilityOnDuringCooldown() {
+        UUID userId = UUID.randomUUID();
+        Donor donor = new Donor(UUID.randomUUID(), userId, "O+", 25, "female",
+                LocalDate.now().minusDays(10), false, true, true);
+        when(donorRepository.findByUserId(userId)).thenReturn(Optional.of(donor));
+
+        assertThatThrownBy(() -> service.setAvailability(
+                new AuthUser(userId, null, "seeker"), true))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining(LocalDate.now().plusDays(80).toString());
+        verify(donorRepository, never()).save(any());
+    }
+
+    @Test
+    void donorCanTurnAvailabilityOnOnTheEligibilityDate() {
+        UUID userId = UUID.randomUUID();
+        Donor donor = donor(userId, true, false);
+        donor.setLastDonationDate(LocalDate.now().minusDays(90));
+        when(donorRepository.findByUserId(userId)).thenReturn(Optional.of(donor));
+        when(donorRepository.save(donor)).thenReturn(donor);
+        when(profileRepository.findById(userId))
+                .thenReturn(Optional.of(new Profile(userId, "Seeker", null, "seeker")));
+
+        assertThat(service.setAvailability(new AuthUser(userId, null, "seeker"), true).availability()).isTrue();
+        verify(donorRepository).save(donor);
+    }
+
+    @Test
     void rejectsAgeOutsidePermittedRangeAndFutureDonation() {
         UUID userId = UUID.randomUUID();
         when(profileRepository.findById(userId))
@@ -90,11 +141,12 @@ class DonorServiceTest {
         when(donorRepository.existsByUserId(userId)).thenReturn(false);
 
         assertThatThrownBy(() -> service.createMine(new AuthUser(userId, null, "seeker"),
-                new DonorUpsertRequest("A+", 17, "female", null, true, true, null, null, null)))
+                new DonorUpsertRequest("A+", 17, "female", null, true, true,
+                        null, null, null, null, null)))
                 .isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> service.createMine(new AuthUser(userId, null, "seeker"),
                 new DonorUpsertRequest("A+", 30, "female", LocalDate.now().plusDays(1),
-                        true, true, null, null, null)))
+                        true, true, null, null, null, null, null)))
                 .isInstanceOf(ApiException.class);
     }
 

@@ -39,8 +39,17 @@ api.interceptors.response.use(
 )
 
 export function getErrorMessage(error) {
-  return error?.response?.data?.message
-    || error?.response?.data?.error
-    || error?.message
-    || 'Something went wrong. Please try again.'
+  const status = error?.response?.status
+  const serverMessage = error?.response?.data?.message || error?.response?.data?.error
+  if (serverMessage && !/^(forbidden|access denied|unauthorized)$/i.test(serverMessage)) {
+    return serverMessage
+  }
+  if (status === 401) return 'Your session has expired. Please sign in again.'
+  if (status === 403) return 'You do not have permission to perform this action.'
+  if (status === 429) return 'Too many requests. Please wait a moment and try again.'
+  if (error?.code === 'ERR_NETWORK' || (!error?.response && error?.message === 'Network Error')) {
+    return 'Unable to reach BloodBridge. Check your connection and try again.'
+  }
+  if (status >= 500) return 'BloodBridge is temporarily unavailable. Please try again.'
+  return error?.message || 'Something went wrong. Please try again.'
 }

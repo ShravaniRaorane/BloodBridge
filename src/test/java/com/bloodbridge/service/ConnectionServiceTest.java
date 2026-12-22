@@ -2,16 +2,19 @@ package com.bloodbridge.service;
 
 import com.bloodbridge.dto.ConnectionResponse;
 import com.bloodbridge.entity.BloodRequest;
+import com.bloodbridge.entity.AdminAuditLog;
 import com.bloodbridge.entity.Donor;
 import com.bloodbridge.entity.DonorConnection;
 import com.bloodbridge.entity.Profile;
 import com.bloodbridge.exception.ApiException;
 import com.bloodbridge.repository.BloodRequestRepository;
+import com.bloodbridge.repository.AdminAuditLogRepository;
 import com.bloodbridge.repository.DonorConnectionRepository;
 import com.bloodbridge.repository.DonorRepository;
 import com.bloodbridge.repository.NotificationRepository;
 import com.bloodbridge.repository.ProfileRepository;
 import com.bloodbridge.security.AuthUser;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -30,11 +33,14 @@ class ConnectionServiceTest {
     private final ProfileRepository profileRepository = mock(ProfileRepository.class);
     private final BloodRequestRepository requestRepository = mock(BloodRequestRepository.class);
     private final NotificationRepository notificationRepository = mock(NotificationRepository.class);
+    private final AdminAuditLogRepository auditLogRepository = mock(AdminAuditLogRepository.class);
     private final NotificationService notificationService = new NotificationService(notificationRepository);
     private final BloodRequestService requestService = new BloodRequestService(
-            requestRepository, profileRepository, notificationService);
+            requestRepository, connectionRepository, profileRepository, notificationService,
+            new DonationCooldownService(90));
     private final ConnectionService service = new ConnectionService(connectionRepository, donorRepository,
-            profileRepository, requestService, notificationService, new com.bloodbridge.dsa.BloodCompatibilityService());
+            profileRepository, requestService, notificationService, new com.bloodbridge.dsa.BloodCompatibilityService(),
+            new DonationCooldownService(90), auditLogRepository);
 
     @Test
     void requesterCannotConnectToIneligibleDonorOrDuplicateConnection() {
@@ -43,6 +49,7 @@ class ConnectionServiceTest {
         UUID requestId = UUID.randomUUID();
         UUID donorId = UUID.randomUUID();
         BloodRequest request = request(requestId, requesterId);
+        request.setAdditionalDetails("Private requester detail");
         when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
         when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
         when(donorRepository.findById(donorId)).thenReturn(Optional.of(
@@ -77,6 +84,7 @@ class ConnectionServiceTest {
 
         assertThat(response.status()).isEqualTo("requested");
         assertThat(response.contact()).isNull();
+        assertThat(response.requestDetails().additionalDetails()).isNull();
         assertThat(request.getStatus()).isEqualTo("matching");
         verify(notificationRepository, times(2)).save(any());
     }
@@ -94,7 +102,7 @@ class ConnectionServiceTest {
         assertThatThrownBy(() -> service.connect(
                 new AuthUser(requesterId, null, "seeker"), requestId, donorId))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("Only pending or matching");
+                .hasMessageContaining("This request is not available for donor connections");
 
         assertThat(request.getStatus()).isEqualTo("expired");
         verifyNoInteractions(connectionRepository);
@@ -109,6 +117,7 @@ class ConnectionServiceTest {
         UUID connectionId = UUID.randomUUID();
         BloodRequest request = request(requestId, requesterId, "matching");
         Donor donor = donor(donorId, donorProfileId, true);
+        donor.setProfileDetailsConsent(true);
         DonorConnection connection = new DonorConnection(connectionId, requestId, donorId, "requested");
         Profile donorProfile = profile(donorProfileId, "Donor", "+1-555-123-4567", "Center", "North");
         Profile requesterProfile = profile(requesterId, "Requester", "+1-555-222-3333", "Center", "South");
@@ -138,6 +147,10 @@ class ConnectionServiceTest {
         ConnectionResponse visibleToRequester = service.get(
                 new AuthUser(requesterId, null, "seeker"), connectionId);
         assertThat(visibleToRequester.contact().phone()).isEqualTo("+1-555-123-4567");
+        assertThat(visibleToRequester.donorProfile()).isEqualTo(
+                new ConnectionResponse.DonorProfile("Donor", 30, null));
+        assertThat(visibleToRequester.requestDetails().hospitalAddress()).isEqualTo("Address");
+        assertThat(visibleToRequester.requestDetails().additionalDetails()).isNull();
         assertThat(service.listForRequest(
                 new AuthUser(requesterId, null, "seeker"), requestId).getFirst().contact().phone())
                 .isEqualTo("+1-555-123-4567");
@@ -195,6 +208,55 @@ class ConnectionServiceTest {
     }
 
     @Test
+    void requesterSeesDonorProfileDetailsOnlyAfterAcceptanceAndSeparateOptIn() {
+        UUID requesterId = UUID.randomUUID();
+        UUID donorUserId = UUID.randomUUID();
+        UUID donorId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        UUID connectionId = UUID.randomUUID();
+        Donor donor = donor(donorId, donorUserId, false);
+        donor.setProfileDetailsConsent(true);
+        donor.setLastDonationDate(java.time.LocalDate.of(2024, 5, 1));
+        DonorConnection connection = new DonorConnection(connectionId, requestId, donorId, "requested");
+        Profile donorProfile = profile(donorUserId, "Donor", null, "Center", "North");
+        when(connectionRepository.findById(connectionId)).thenReturn(Optional.of(connection));
+        when(requestRepository.findById(requestId))
+                .thenReturn(Optional.of(request(requestId, requesterId, "matching")));
+        when(donorRepository.findById(donorId)).thenReturn(Optional.of(donor));
+        when(profileRepository.findById(donorUserId)).thenReturn(Optional.of(donorProfile));
+
+        assertThat(service.get(new AuthUser(requesterId, null, "seeker"), connectionId).donorProfile()).isNull();
+
+        connection.setStatus("accepted");
+        assertThat(service.get(new AuthUser(requesterId, null, "seeker"), connectionId).donorProfile())
+                .isEqualTo(new ConnectionResponse.DonorProfile("Donor", 30,
+                        java.time.LocalDate.of(2024, 5, 1)));
+    }
+
+    @Test
+    void profileDetailsRequireTheirOwnConsentEvenWhenContactDetailsAreShared() {
+        UUID requesterId = UUID.randomUUID();
+        UUID donorUserId = UUID.randomUUID();
+        UUID donorId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        UUID connectionId = UUID.randomUUID();
+        Donor donor = donor(donorId, donorUserId, true);
+        DonorConnection connection = new DonorConnection(connectionId, requestId, donorId, "accepted");
+        Profile donorProfile = profile(donorUserId, "Donor", "+1-555-123-4567", "Center", "North");
+        when(connectionRepository.findById(connectionId)).thenReturn(Optional.of(connection));
+        when(requestRepository.findById(requestId))
+                .thenReturn(Optional.of(request(requestId, requesterId, "matched")));
+        when(donorRepository.findById(donorId)).thenReturn(Optional.of(donor));
+        when(profileRepository.findById(donorUserId)).thenReturn(Optional.of(donorProfile));
+
+        ConnectionResponse response = service.get(new AuthUser(requesterId, null, "seeker"), connectionId);
+
+        assertThat(response.contact().phone()).isEqualTo("+1-555-123-4567");
+        assertThat(response.contact().fullName()).isNull();
+        assertThat(response.donorProfile()).isNull();
+    }
+
+    @Test
     void requesterAcceptsDonorInitiatedOfferAndDonorGetsRequestContactOnlyAfterAcceptance() {
         UUID requesterId = UUID.randomUUID();
         UUID donorUserId = UUID.randomUUID();
@@ -229,6 +291,32 @@ class ConnectionServiceTest {
                 new AuthUser(donorUserId, null, "seeker"), connectionId);
         assertThat(donorView.contact().phone()).isEqualTo("5551234567");
         assertThat(donorView.contact().hospitalAddress()).isEqualTo("Address");
+    }
+
+    @Test
+    void allowsAnotherAcceptedConnectionWhileARequestStillHasUnfilledUnits() {
+        UUID requesterId = UUID.randomUUID();
+        UUID donorUserId = UUID.randomUUID();
+        UUID donorId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        UUID connectionId = UUID.randomUUID();
+        BloodRequest request = request(requestId, requesterId, "matched");
+        request.setUnitsRequired(2);
+        Donor donor = donor(donorId, donorUserId, true);
+        DonorConnection connection = new DonorConnection(connectionId, requestId, donorId, "requested");
+        when(connectionRepository.findByIdForUpdate(connectionId)).thenReturn(Optional.of(connection));
+        when(donorRepository.findById(donorId)).thenReturn(Optional.of(donor));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(connectionRepository.countByRequestIdAndStatusIgnoreCase(requestId, "accepted")).thenReturn(1L);
+        when(connectionRepository.countByRequestIdAndStatusIgnoreCase(requestId, "completed")).thenReturn(0L);
+        when(connectionRepository.save(connection)).thenReturn(connection);
+
+        ConnectionResponse response = service.respond(
+                new AuthUser(donorUserId, null, "seeker"), connectionId, "accepted");
+
+        assertThat(response.status()).isEqualTo("accepted");
+        assertThat(request.getStatus()).isEqualTo("matched");
     }
 
     @Test
@@ -294,6 +382,7 @@ class ConnectionServiceTest {
         when(donorRepository.findById(donorId)).thenReturn(Optional.of(donor));
         when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
         when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(connectionRepository.countByRequestIdAndStatusIgnoreCase(requestId, "accepted")).thenReturn(1L);
 
         ConnectionResponse pendingView = service.get(new AuthUser(donorUserId, null, "seeker"), connectionId);
         assertThat(pendingView.canRespond()).isFalse();
@@ -303,6 +392,134 @@ class ConnectionServiceTest {
                 new AuthUser(donorUserId, null, "seeker"), connectionId, "declined");
         assertThat(declined.status()).isEqualTo("declined");
         assertThat(request.getStatus()).isEqualTo("matched");
+    }
+
+    @Test
+    void onlyRequestOwnerOrAdminCanCompleteAcceptedConnectionAndAdminActionIsAudited() {
+        UUID requesterId = UUID.randomUUID();
+        UUID donorUserId = UUID.randomUUID();
+        UUID donorId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        UUID connectionId = UUID.randomUUID();
+        BloodRequest request = request(requestId, requesterId, "matched");
+        DonorConnection connection = new DonorConnection(connectionId, requestId, donorId, "accepted");
+        when(connectionRepository.findByIdForUpdate(connectionId)).thenReturn(Optional.of(connection));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(donorRepository.findById(donorId)).thenReturn(Optional.of(donor(donorId, donorUserId, false)));
+
+        assertThatThrownBy(() -> service.complete(
+                new AuthUser(UUID.randomUUID(), null, "seeker"), connectionId, null))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("own");
+        verify(donorRepository, never()).findByIdForUpdate(donorId);
+
+        Donor donor = donor(donorId, donorUserId, false);
+        when(donorRepository.findByIdForUpdate(donorId)).thenReturn(Optional.of(donor));
+        when(connectionRepository.countByRequestIdAndStatusIgnoreCase(requestId, "completed")).thenReturn(0L);
+        when(connectionRepository.save(connection)).thenReturn(connection);
+        when(donorRepository.save(donor)).thenReturn(donor);
+
+        service.complete(new AuthUser(UUID.randomUUID(), null, "admin"), connectionId, null);
+
+        assertThat(connection.getStatus()).isEqualTo("completed");
+        assertThat(connection.getCompletedAt()).isNotNull();
+        assertThat(donor.getLastDonationDate()).isEqualTo(java.time.LocalDate.now());
+        assertThat(donor.isAvailable()).isFalse();
+        assertThat(request.getStatus()).isEqualTo("fulfilled");
+        verify(notificationRepository, times(2)).save(any());
+        verify(auditLogRepository).save(any(AdminAuditLog.class));
+    }
+
+    @Test
+    void completionRequiresAcceptedConnectionAndCannotBeRepeated() {
+        UUID requesterId = UUID.randomUUID();
+        UUID donorUserId = UUID.randomUUID();
+        UUID donorId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        UUID connectionId = UUID.randomUUID();
+        BloodRequest request = request(requestId, requesterId, "matched");
+        DonorConnection connection = new DonorConnection(connectionId, requestId, donorId, "requested");
+        when(connectionRepository.findByIdForUpdate(connectionId)).thenReturn(Optional.of(connection));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+
+        assertThatThrownBy(() -> service.complete(
+                new AuthUser(requesterId, null, "seeker"), connectionId, null))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("accepted");
+
+        connection.setStatus("completed");
+        assertThatThrownBy(() -> service.complete(
+                new AuthUser(requesterId, null, "seeker"), connectionId, null))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("accepted");
+        verifyNoInteractions(notificationRepository);
+    }
+
+    @Test
+    void partialCompletionKeepsRequestMatchedAndStoresNoteAndCooldownNotice() {
+        UUID requesterId = UUID.randomUUID();
+        UUID donorUserId = UUID.randomUUID();
+        UUID donorId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        UUID connectionId = UUID.randomUUID();
+        BloodRequest request = request(requestId, requesterId, "matched");
+        request.setUnitsRequired(2);
+        Donor donor = donor(donorId, donorUserId, false);
+        DonorConnection connection = new DonorConnection(connectionId, requestId, donorId, "accepted");
+        when(connectionRepository.findByIdForUpdate(connectionId)).thenReturn(Optional.of(connection));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(donorRepository.findByIdForUpdate(donorId)).thenReturn(Optional.of(donor));
+        when(donorRepository.findById(donorId)).thenReturn(Optional.of(donor));
+        when(connectionRepository.countByRequestIdAndStatusIgnoreCase(requestId, "completed")).thenReturn(0L);
+        when(connectionRepository.save(connection)).thenReturn(connection);
+        when(donorRepository.save(donor)).thenReturn(donor);
+
+        service.complete(new AuthUser(requesterId, null, "seeker"), connectionId,
+                new com.bloodbridge.dto.DonationCompletionRequest("  Thank you!  "));
+
+        assertThat(request.getStatus()).isEqualTo("matched");
+        assertThat(connection.getThankYouNote()).isEqualTo("Thank you!");
+        assertThat(donor.getLastDonationDate()).isEqualTo(java.time.LocalDate.now());
+        assertThat(donor.isAvailable()).isFalse();
+        ArgumentCaptor<com.bloodbridge.entity.Notification> notificationCaptor =
+                ArgumentCaptor.forClass(com.bloodbridge.entity.Notification.class);
+        verify(notificationRepository, times(2)).save(notificationCaptor.capture());
+        assertThat(notificationCaptor.getAllValues().getFirst().getMessage())
+                .contains("O+", "Hospital", "Thank-you note: Thank you!",
+                        java.time.LocalDate.now().plusDays(90).toString(),
+                        "confirm eligibility with your blood bank");
+        assertThat(notificationCaptor.getAllValues().get(1).getTitle()).isEqualTo("Donation confirmed");
+        assertThat(notificationCaptor.getAllValues().get(1).getMessage()).doesNotContain("fulfilled");
+    }
+
+    @Test
+    void completesRequestWhenThisDonationMeetsItsUnitCount() {
+        UUID requesterId = UUID.randomUUID();
+        UUID donorUserId = UUID.randomUUID();
+        UUID donorId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        UUID connectionId = UUID.randomUUID();
+        BloodRequest request = request(requestId, requesterId, "matched");
+        request.setUnitsRequired(2);
+        Donor donor = donor(donorId, donorUserId, false);
+        DonorConnection connection = new DonorConnection(connectionId, requestId, donorId, "accepted");
+        when(connectionRepository.findByIdForUpdate(connectionId)).thenReturn(Optional.of(connection));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(donorRepository.findByIdForUpdate(donorId)).thenReturn(Optional.of(donor));
+        when(donorRepository.findById(donorId)).thenReturn(Optional.of(donor));
+        when(connectionRepository.countByRequestIdAndStatusIgnoreCase(requestId, "completed")).thenReturn(1L);
+        when(connectionRepository.save(connection)).thenReturn(connection);
+        when(donorRepository.save(donor)).thenReturn(donor);
+
+        service.complete(new AuthUser(requesterId, null, "seeker"), connectionId, null);
+
+        assertThat(request.getStatus()).isEqualTo("fulfilled");
+        verify(notificationRepository).save(argThat(notification ->
+                notification.getTitle().equals("Donation confirmed")
+                        && notification.getMessage().contains("Your request is fulfilled")));
     }
 
     private static BloodRequest request(UUID id, UUID owner) {
@@ -316,7 +533,9 @@ class ConnectionServiceTest {
     }
 
     private static Donor donor(UUID id, UUID userId, boolean consent) {
-        return new Donor(id, userId, "O-", 30, "female", null, true, true, consent);
+        Donor donor = new Donor(id, userId, "O-", 30, "female", null, true, true, consent);
+        donor.setProfileDetailsConsent(false);
+        return donor;
     }
 
     private static Profile profile(UUID id, String name, String phone, String city, String locality) {

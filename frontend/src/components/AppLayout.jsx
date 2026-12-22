@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
-import { Activity, Bell, ChevronDown, HeartHandshake, LayoutDashboard, LogOut, Menu, Plus, Search, Settings, Users, X } from 'lucide-react'
+import { Activity, Bell, ChevronDown, HeartHandshake, LayoutDashboard, LogOut, Menu, Plus, Search, Settings, Users, X, Award } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { api } from '../api/client'
 import { useQuery } from '../lib/useQuery'
@@ -11,6 +11,7 @@ const seekerNav = [
   { to: '/donate', label: 'Donate blood', icon: HeartHandshake },
   { to: '/requests', label: 'My requests', icon: Activity },
   { to: '/donor', label: 'Donor profile', icon: HeartHandshake },
+  { to: '/donations', label: 'My donations', icon: Award },
   { to: '/connections', label: 'Connections', icon: Users },
   { to: '/notifications', label: 'Notifications', icon: Bell, count: true },
   { to: '/profile', label: 'My profile', icon: Settings },
@@ -28,7 +29,7 @@ export default function AppLayout() {
   const location = useLocation()
   const [open, setOpen] = useState(false)
   const menuButtonRef = useRef(null)
-  const { data: unreadCount, reload: reloadUnread } = useQuery(async () => {
+  const { data: unreadCount, error: unreadError, reload: reloadUnread } = useQuery(async () => {
     const { data } = await api.get('/api/notifications/unread-count')
     return data
   }, [location.pathname], { initialValue: 0 })
@@ -82,10 +83,14 @@ export default function AppLayout() {
           <button ref={menuButtonRef} className="icon-button menu-button" aria-label="Toggle navigation" aria-controls="workspace-sidebar" aria-expanded={open} onClick={() => setOpen((current) => !current)}><Menu size={21} /></button>
           <div className="breadcrumb"><span>Workspace</span><ChevronDown size={14} /><b>{pageLabel(location.pathname)}</b></div>
           <div className="topbar-right">
-            <NavLink to="/notifications" className="icon-button topbar-bell" aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}><Bell size={19} />{unreadCount > 0 && <span className="notification-dot" />}</NavLink>
+            <NavLink to="/notifications" className="icon-button topbar-bell" aria-label={unreadError ? 'Notifications, count unavailable' : `Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}><Bell size={19} />{!unreadError && unreadCount > 0 && <span className="notification-dot" />}</NavLink>
+            {unreadError && <span className="notification-api-status" role="status">
+              <span>Notification count unavailable</span>
+              <button type="button" aria-label="Retry notification count" onClick={reloadUnread}>Retry</button>
+            </span>}
             <Link to="/profile" className="user-chip" aria-label="Open my profile">
               <span className="avatar">{(profile?.fullName || profile?.email || 'U').slice(0, 1).toUpperCase()}</span>
-              <span className="user-chip-info"><b>{profile?.fullName || profile?.email}</b><small>{profile?.role === 'admin' ? 'Administrator' : 'Community member'}</small></span>
+              <span className="user-chip-info"><b>{profile?.fullName || profile?.email}</b><small>{profile?.role?.toLowerCase() === 'admin' ? 'Administrator' : 'Requester / donor'}</small></span>
             </Link>
           </div>
         </header>
@@ -100,10 +105,13 @@ function pageLabel(path) {
   if (path.startsWith('/admin/requests')) return 'Blood requests'
   if (path.startsWith('/admin/donors')) return 'Donor directory'
   if (path.startsWith('/requests/new')) return 'New request'
+  if (path.endsWith('/matches')) return 'Find donors'
+  if (/^\/requests\/[^/]+$/.test(path)) return 'Request details'
   if (path.startsWith('/requests/')) return 'Find donors'
   if (path.startsWith('/requests')) return 'My requests'
   if (path.startsWith('/donate')) return 'Donate blood'
   if (path.startsWith('/donor')) return 'Donor profile'
+  if (path.startsWith('/donations')) return 'My donations'
   if (path.startsWith('/connections')) return 'Connections'
   if (path.startsWith('/notifications')) return 'Notifications'
   if (path.startsWith('/profile')) return 'My profile'

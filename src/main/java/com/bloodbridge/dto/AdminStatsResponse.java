@@ -6,5 +6,6 @@ public record AdminStatsResponse(
         long availableDonors,
         long activeRequests,
         long criticalRequests,
-        long fulfilledRequests) {
+        long fulfilledRequests,
+        long completedDonations) {
 }

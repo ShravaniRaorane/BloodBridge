@@ -57,6 +57,18 @@ public class BloodRequest {
     @Column(name = "additional_details")
     private String additionalDetails;
 
+    @Column(name = "share_additional_details", nullable = false)
+    private boolean shareAdditionalDetails;
+
+    @Column(name = "latitude")
+    private Double latitude;
+
+    @Column(name = "longitude")
+    private Double longitude;
+
+    @Column(name = "radius_km", nullable = false)
+    private int radiusKm = 10;
+
     @Column(name = "consent_given", nullable = false)
     private boolean consentGiven;
 
@@ -111,6 +123,10 @@ public class BloodRequest {
     public LocalDate getRequiredDate() { return requiredDate; }
     public String getStatus() { return status; }
     public String getAdditionalDetails() { return additionalDetails; }
+    public boolean isShareAdditionalDetails() { return shareAdditionalDetails; }
+    public Double getLatitude() { return latitude; }
+    public Double getLongitude() { return longitude; }
+    public int getRadiusKm() { return radiusKm; }
     public boolean isConsentGiven() { return consentGiven; }
     public boolean isFlagged() { return flagged; }
     public Instant getCreatedAt() { return createdAt; }
@@ -129,6 +145,10 @@ public class BloodRequest {
     public void setRequiredDate(LocalDate requiredDate) { this.requiredDate = requiredDate; }
     public void setStatus(String status) { this.status = status; }
     public void setAdditionalDetails(String additionalDetails) { this.additionalDetails = additionalDetails; }
+    public void setShareAdditionalDetails(boolean shareAdditionalDetails) { this.shareAdditionalDetails = shareAdditionalDetails; }
+    public void setLatitude(Double latitude) { this.latitude = latitude; }
+    public void setLongitude(Double longitude) { this.longitude = longitude; }
+    public void setRadiusKm(int radiusKm) { this.radiusKm = radiusKm; }
     public void setConsentGiven(boolean consentGiven) { this.consentGiven = consentGiven; }
     public void setFlagged(boolean flagged) { this.flagged = flagged; }
 }

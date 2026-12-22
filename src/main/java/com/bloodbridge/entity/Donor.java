@@ -41,6 +41,15 @@ public class Donor {
     @Column(name = "contact_consent", nullable = false)
     private boolean contactConsent;
 
+    @Column(name = "profile_details_consent", nullable = false)
+    private boolean profileDetailsConsent;
+
+    @Column(name = "latitude")
+    private Double latitude;
+
+    @Column(name = "longitude")
+    private Double longitude;
+
     @Column(name = "created_at", insertable = false, updatable = false)
     private Instant createdAt;
 
@@ -81,6 +90,9 @@ public class Donor {
     public boolean isAvailable() { return availability; }
     public boolean isActive() { return active; }
     public boolean hasContactConsent() { return contactConsent; }
+    public boolean hasProfileDetailsConsent() { return profileDetailsConsent; }
+    public Double getLatitude() { return latitude; }
+    public Double getLongitude() { return longitude; }
     public Instant getCreatedAt() { return createdAt; }
     public String getMatchDisplayName() { return matchDisplayName; }
     public String getMatchCity() { return matchCity; }
@@ -94,6 +106,9 @@ public class Donor {
     public void setAvailable(boolean available) { this.availability = available; }
     public void setActive(boolean active) { this.active = active; }
     public void setContactConsent(boolean contactConsent) { this.contactConsent = contactConsent; }
+    public void setProfileDetailsConsent(boolean profileDetailsConsent) { this.profileDetailsConsent = profileDetailsConsent; }
+    public void setLatitude(Double latitude) { this.latitude = latitude; }
+    public void setLongitude(Double longitude) { this.longitude = longitude; }
     public void setMatchData(String displayName, String city, String locality, String phone) {
         this.matchDisplayName = displayName;
         this.matchCity = city;

@@ -2,6 +2,7 @@ package com.bloodbridge.controller;
 
 import com.bloodbridge.dto.ConnectionResponse;
 import com.bloodbridge.dto.ConnectionActionRequest;
+import com.bloodbridge.dto.DonationCompletionRequest;
 import com.bloodbridge.security.AuthUser;
 import com.bloodbridge.service.ConnectionService;
 import jakarta.validation.Valid;
@@ -42,5 +43,12 @@ public class ConnectionController {
                                       @PathVariable UUID connectionId,
                                       @Valid @RequestBody ConnectionActionRequest request) {
         return connectionService.respond(user, connectionId, request.action());
+    }
+
+    @PatchMapping("/connections/{connectionId}/complete")
+    public ConnectionResponse complete(@AuthenticationPrincipal AuthUser user,
+                                       @PathVariable UUID connectionId,
+                                       @Valid @RequestBody(required = false) DonationCompletionRequest request) {
+        return connectionService.complete(user, connectionId, request);
     }
 }

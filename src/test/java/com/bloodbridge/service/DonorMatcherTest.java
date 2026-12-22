@@ -50,7 +50,79 @@ class DonorMatcherTest {
         assertThat(matches.toString()).doesNotContain("555", "email");
         assertThat(MatchResult.class.getRecordComponents())
                 .extracting(component -> component.getName())
-                .doesNotContain("phone", "email", "profileId");
+                .doesNotContain("phone", "email", "profileId", "latitude", "longitude");
+    }
+
+    @Test
+    void ranksExactBloodGroupBeforeCloserCompatibleDonors() {
+        Donor compatible = donor("compatible", "O-", "Other", "Other",
+                null, true, true, true, "5550000401");
+        compatible.setLatitude(40.0);
+        compatible.setLongitude(-74.0);
+        Donor exact = donor("exact", "A+", "Other", "Other",
+                null, true, true, true, "5550000402");
+        exact.setLatitude(40.2);
+        exact.setLongitude(-74.0);
+
+        List<MatchResult> matches = matcher.match(new ArrayList<>(List.of(compatible, exact)),
+                "A+", "Requested", null, 40.0, -74.0, 100);
+
+        assertThat(matches).extracting(MatchResult::displayName).containsExactly("exact", "compatible");
+    }
+
+    @Test
+    void keepsDonorsWithinRadiusAndDropsDonorsOutsideIt() {
+        Donor inside = donor("inside-radius", "A+", "Other", "Other",
+                null, true, true, true, "5550000101");
+        inside.setLatitude(40.1);
+        inside.setLongitude(-74.0);
+        Donor outside = donor("outside-radius", "A+", "Other", "Other",
+                null, true, true, true, "5550000102");
+        outside.setLatitude(41.0);
+        outside.setLongitude(-74.0);
+
+        List<MatchResult> matches = matcher.match(new ArrayList<>(List.of(inside, outside)),
+                "A+", "Requested", null, 40.0, -74.0, 20);
+
+        assertThat(matches).extracting(MatchResult::displayName).containsExactly("inside-radius");
+        assertThat(matches.getFirst().distanceKm()).isEqualTo(11.1);
+    }
+
+    @Test
+    void keepsMissingCoordinatesAfterDonorsWithKnownDistance() {
+        Donor knownDistance = donor("known-distance", "A+", "Other", "Other",
+                null, true, true, true, "5550000201");
+        knownDistance.setLatitude(40.05);
+        knownDistance.setLongitude(-74.0);
+        Donor unknownDistance = donor("unknown-distance", "A+", "Other", "Other",
+                null, true, true, true, "5550000202");
+
+        List<MatchResult> matches = matcher.match(new ArrayList<>(List.of(unknownDistance, knownDistance)),
+                "A+", "Requested", null, 40.0, -74.0, 10);
+
+        assertThat(matches).extracting(MatchResult::displayName)
+                .containsExactly("known-distance", "unknown-distance");
+        assertThat(matches.getLast().distanceKm()).isNull();
+    }
+
+    @Test
+    void ordersKnownDistancesAscending() {
+        Donor farther = donor("farther", "A+", "Other", "Other",
+                null, true, true, true, "5550000301");
+        farther.setLatitude(40.05);
+        farther.setLongitude(-74.0);
+        Donor nearer = donor("nearer", "A+", "Other", "Other",
+                null, true, true, true, "5550000302");
+        nearer.setLatitude(40.01);
+        nearer.setLongitude(-74.0);
+
+        List<MatchResult> matches = matcher.match(new ArrayList<>(List.of(farther, nearer)),
+                "A+", "Requested", null, 40.0, -74.0, 10);
+
+        assertThat(matches).extracting(MatchResult::displayName)
+                .containsExactly("nearer", "farther");
+        assertThat(matches).extracting(MatchResult::distanceKm)
+                .containsExactly(1.1, 5.6);
     }
 
     private static Donor donor(String name, String bloodGroup, String city, String locality,

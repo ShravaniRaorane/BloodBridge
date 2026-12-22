@@ -5,13 +5,14 @@ import com.bloodbridge.dto.AdminRequestStatusRequest;
 import com.bloodbridge.dto.AdminStatsResponse;
 import com.bloodbridge.dto.AdminAuditLogResponse;
 import com.bloodbridge.dto.AdminBloodRequestResponse;
-import com.bloodbridge.dto.DonorResponse;
+import com.bloodbridge.dto.AdminDonorResponse;
 import com.bloodbridge.dto.PageResponse;
 import com.bloodbridge.security.AuthUser;
 import com.bloodbridge.service.AdminService;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -38,7 +39,7 @@ public class AdminController {
     }
 
     @GetMapping("/donors")
-    public PageResponse<DonorResponse> donors(@AuthenticationPrincipal AuthUser user,
+    public PageResponse<AdminDonorResponse> donors(@AuthenticationPrincipal AuthUser user,
                                       @RequestParam(required = false) String bloodGroup,
                                       @RequestParam(required = false) String city,
                                       @RequestParam(required = false) String search,
@@ -50,7 +51,7 @@ public class AdminController {
     }
 
     @PatchMapping("/donors/{donorId}/deactivate")
-    public DonorResponse deactivateDonor(@AuthenticationPrincipal AuthUser user,
+    public AdminDonorResponse deactivateDonor(@AuthenticationPrincipal AuthUser user,
                                          @PathVariable UUID donorId,
                                          @RequestHeader(name = "Idempotency-Key", required = false)
                                          String idempotencyKey) {
@@ -85,6 +86,14 @@ public class AdminController {
                                                @RequestHeader(name = "Idempotency-Key", required = false)
                                                String idempotencyKey) {
         return adminService.setRequestFlag(user, requestId, request.flagged(), idempotencyKey);
+    }
+
+    @DeleteMapping("/requests/{requestId}/expired")
+    public void deleteExpiredRequest(@AuthenticationPrincipal AuthUser user,
+                                     @PathVariable UUID requestId,
+                                     @RequestHeader(name = "Idempotency-Key", required = false)
+                                     String idempotencyKey) {
+        adminService.deleteExpiredRequest(user, requestId, idempotencyKey);
     }
 
     @GetMapping("/audit-logs")

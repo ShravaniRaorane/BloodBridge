@@ -22,5 +22,8 @@ public record BloodRequestResponse(
         LocalDate requiredDate,
         String additionalDetails,
         boolean consentGiven,
-        Instant createdAt) {
+        Instant createdAt,
+        Double latitude,
+        Double longitude,
+        int radiusKm) {
 }

@@ -43,6 +43,7 @@ public interface DonorRepository extends JpaRepository<Donor, UUID> {
 
     List<Donor> findByActiveTrueAndAvailabilityTrueAndContactConsentTrue();
     List<Donor> findByActiveTrueAndAvailabilityTrue();
+    List<Donor> findByActiveTrueAndAvailabilityFalseAndLastDonationDateNotNull();
     long countByActiveTrue();
     long countByActiveTrueAndAvailabilityTrue();
 

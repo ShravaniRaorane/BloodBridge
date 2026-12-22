@@ -13,6 +13,7 @@ import com.bloodbridge.repository.BloodRequestRepository;
 import com.bloodbridge.repository.DonorConnectionRepository;
 import com.bloodbridge.repository.DonorRepository;
 import com.bloodbridge.security.AuthUser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -43,14 +44,17 @@ public class DonateService {
     private final NotificationService notificationService;
     private final BloodCompatibilityService compatibilityService;
     private final ConnectionService connectionService;
+    private final DonationCooldownService cooldownService;
 
+    @Autowired
     public DonateService(BloodRequestRepository requestRepository,
                          DonorRepository donorRepository,
                          DonorConnectionRepository connectionRepository,
                          BloodRequestService requestService,
                          NotificationService notificationService,
                          BloodCompatibilityService compatibilityService,
-                         ConnectionService connectionService) {
+                         ConnectionService connectionService,
+                         DonationCooldownService cooldownService) {
         this.requestRepository = requestRepository;
         this.donorRepository = donorRepository;
         this.connectionRepository = connectionRepository;
@@ -58,6 +62,18 @@ public class DonateService {
         this.notificationService = notificationService;
         this.compatibilityService = compatibilityService;
         this.connectionService = connectionService;
+        this.cooldownService = cooldownService;
+    }
+
+    DonateService(BloodRequestRepository requestRepository,
+                  DonorRepository donorRepository,
+                  DonorConnectionRepository connectionRepository,
+                  BloodRequestService requestService,
+                  NotificationService notificationService,
+                  BloodCompatibilityService compatibilityService,
+                  ConnectionService connectionService) {
+        this(requestRepository, donorRepository, connectionRepository, requestService, notificationService,
+                compatibilityService, connectionService, new DonationCooldownService(90));
     }
 
     @Transactional(readOnly = true)
@@ -77,7 +93,7 @@ public class DonateService {
         Donor donor = requireActiveDonor(user);
         List<String> compatibleGroups = compatibleGroups(donor.getBloodGroup());
         String normalizedBloodGroup = bloodGroup(bloodGroup, compatibleGroups);
-        LocalDate today = LocalDate.now();
+        LocalDate today = cooldownService.today();
         Map<String, String> citiesByKey = new TreeMap<>();
         requestRepository.findDonationCities(user.id(), today, compatibleGroups).stream()
                 .filter(value -> value != null && !value.isBlank())
@@ -118,9 +134,15 @@ public class DonateService {
         BloodRequest request = requestService.findRequestForUpdate(requestId);
         if (!request.getRequesterId().equals(user.id())
                 && request.getRequiredDate() != null
-                && !request.getRequiredDate().isBefore(LocalDate.now())
+                && !request.getRequiredDate().isBefore(cooldownService.today())
                 && !request.isFlagged()
-                && Set.of("pending", "matching").contains(request.getStatus().toLowerCase(Locale.ROOT))) {
+                && Set.of("pending", "matching", "matched").contains(request.getStatus().toLowerCase(Locale.ROOT))) {
+            long committedConnections = connectionRepository.countByRequestIdAndStatusIgnoreCase(
+                    requestId, "accepted") + connectionRepository.countByRequestIdAndStatusIgnoreCase(
+                    requestId, "completed");
+            if (committedConnections >= request.getUnitsRequired()) {
+                throw ApiException.conflict("This request already has enough accepted or completed donations");
+            }
             if (!compatibilityService.canDonate(donor.getBloodGroup(), request.getBloodGroup())) {
                 throw ApiException.conflict("Your blood group is not compatible with this request");
             }
@@ -136,7 +158,9 @@ public class DonateService {
 
         DonorConnection connection = connectionRepository.save(new DonorConnection(
                 UUID.randomUUID(), requestId, donor.getId(), "requested", "donor"));
-        requestService.moveToMatching(request);
+        if ("pending".equalsIgnoreCase(request.getStatus())) {
+            requestService.moveToMatching(request);
+        }
         notificationService.create(request.getRequesterId(), "Donor offer received",
                 "A donor offered to help with your " + request.getBloodGroup() + " request");
         return connectionService.responseForUser(user, connection);

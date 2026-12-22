@@ -84,6 +84,33 @@ describe('DonatePage', () => {
     expect(await screen.findByText('Donor profile page')).toBeInTheDocument()
   })
 
+  it('lets donors view public request details without exposing requester contact information', async () => {
+    const request = {
+      requestId: 'request-details',
+      bloodGroup: 'O+',
+      hospitalName: 'City Hospital',
+      hospitalAddress: '10 Main Street',
+      city: 'Springfield',
+      locality: 'North',
+      unitsRequired: 2,
+      urgency: 'urgent',
+      requiredDate: '2030-01-05',
+      status: 'pending',
+      alreadyOffered: false,
+      additionalDetails: 'Please use the west entrance.',
+    }
+    mocks.api.get.mockResolvedValue({ data: pageData([request]) })
+
+    renderDonatePage()
+
+    expect(await screen.findByText('City Hospital')).toBeInTheDocument()
+    fireEvent.click(screen.getAllByText('View request details')[0])
+
+    expect(screen.getAllByText('10 Main Street').length).toBeGreaterThan(0)
+    expect(screen.getByText('Please use the west entrance.')).toBeInTheDocument()
+    expect(screen.queryByText(/555-|Requester/)).not.toBeInTheDocument()
+  })
+
   it('updates the request URL and query automatically when filters change', async () => {
     const request = {
       requestId: 'request-2',

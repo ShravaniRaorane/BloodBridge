@@ -30,6 +30,12 @@ public class DonorConnection {
     @Column(name = "created_at", insertable = false, updatable = false)
     private Instant createdAt;
 
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
+    @Column(name = "thank_you_note", length = 300)
+    private String thankYouNote;
+
     protected DonorConnection() {
     }
 
@@ -51,5 +57,9 @@ public class DonorConnection {
     public String getStatus() { return status; }
     public String getInitiatedBy() { return initiatedBy; }
     public Instant getCreatedAt() { return createdAt; }
+    public Instant getCompletedAt() { return completedAt; }
+    public String getThankYouNote() { return thankYouNote; }
     public void setStatus(String status) { this.status = status; }
+    public void setCompletedAt(Instant completedAt) { this.completedAt = completedAt; }
+    public void setThankYouNote(String thankYouNote) { this.thankYouNote = thankYouNote; }
 }

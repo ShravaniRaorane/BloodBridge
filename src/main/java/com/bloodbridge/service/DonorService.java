@@ -10,6 +10,7 @@ import com.bloodbridge.repository.ProfileRepository;
 import com.bloodbridge.security.AuthUser;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.LocalDate;
 import java.util.Locale;
@@ -20,10 +21,18 @@ public class DonorService {
 
     private final DonorRepository donorRepository;
     private final ProfileRepository profileRepository;
+    private final DonationCooldownService cooldownService;
 
-    public DonorService(DonorRepository donorRepository, ProfileRepository profileRepository) {
+    @Autowired
+    public DonorService(DonorRepository donorRepository, ProfileRepository profileRepository,
+                       DonationCooldownService cooldownService) {
         this.donorRepository = donorRepository;
         this.profileRepository = profileRepository;
+        this.cooldownService = cooldownService;
+    }
+
+    DonorService(DonorRepository donorRepository, ProfileRepository profileRepository) {
+        this(donorRepository, profileRepository, new DonationCooldownService(90));
     }
 
     @Transactional
@@ -33,6 +42,7 @@ public class DonorService {
             throw ApiException.conflict("A donor profile already exists");
         }
         validate(input);
+        requireAvailableOutsideCooldown(input.lastDonationDate(), input.availability());
         Donor donor = donor(input, user.id());
         updateProfile(profile, input);
         profileRepository.save(profile);
@@ -54,12 +64,17 @@ public class DonorService {
         Donor donor = donorRepository.findByUserId(user.id())
                 .orElseThrow(() -> ApiException.notFound("Donor profile not found"));
         validate(input);
+        requireAvailableOutsideCooldown(donor.getLastDonationDate(), input.availability());
+        requireAvailableOutsideCooldown(input.lastDonationDate(), input.availability());
         donor.setBloodGroup(input.bloodGroup().toUpperCase(Locale.ROOT));
         donor.setAge(input.age());
         donor.setGender(input.gender().trim());
         donor.setLastDonationDate(input.lastDonationDate());
         donor.setAvailable(input.availability());
         donor.setContactConsent(input.contactConsent());
+        donor.setProfileDetailsConsent(input.profileDetailsConsent());
+        donor.setLatitude(input.latitude());
+        donor.setLongitude(input.longitude());
         updateProfile(profile, input);
         profileRepository.save(profile);
         return response(donorRepository.save(donor), profile);
@@ -72,6 +87,7 @@ public class DonorService {
         if (!donor.isActive()) {
             throw ApiException.conflict("An inactive donor cannot change availability");
         }
+        requireAvailableOutsideCooldown(donor.getLastDonationDate(), availability);
         donor.setAvailable(availability);
         Profile profile = profileRepository.findById(user.id())
                 .orElseThrow(() -> ApiException.notFound("Profile not found"));
@@ -85,6 +101,7 @@ public class DonorService {
         donor.setActive(false);
         donor.setAvailable(false);
         donor.setContactConsent(false);
+        donor.setProfileDetailsConsent(false);
         donorRepository.save(donor);
     }
 
@@ -97,19 +114,30 @@ public class DonorService {
         return profile;
     }
 
-    private static void validate(DonorUpsertRequest input) {
+    private void validate(DonorUpsertRequest input) {
         if (input.age() < 18 || input.age() > 65) {
             throw ApiException.badRequest("Donor age must be between 18 and 65");
         }
-        if (input.lastDonationDate() != null && input.lastDonationDate().isAfter(LocalDate.now())) {
+        if (input.lastDonationDate() != null && input.lastDonationDate().isAfter(cooldownService.today())) {
             throw ApiException.badRequest("Last donation date cannot be in the future");
         }
     }
 
+    private void requireAvailableOutsideCooldown(LocalDate lastDonationDate, boolean availability) {
+        LocalDate nextEligibleDate = cooldownService.nextEligibleDate(lastDonationDate);
+        if (availability && nextEligibleDate != null && nextEligibleDate.isAfter(cooldownService.today())) {
+            throw ApiException.conflict("You can donate again after " + nextEligibleDate);
+        }
+    }
+
     private static Donor donor(DonorUpsertRequest input, UUID userId) {
-        return new Donor(UUID.randomUUID(), userId, input.bloodGroup().toUpperCase(Locale.ROOT),
+        Donor donor = new Donor(UUID.randomUUID(), userId, input.bloodGroup().toUpperCase(Locale.ROOT),
                 input.age(), input.gender().trim(), input.lastDonationDate(), input.availability(),
                 true, input.contactConsent());
+        donor.setLatitude(input.latitude());
+        donor.setLongitude(input.longitude());
+        donor.setProfileDetailsConsent(input.profileDetailsConsent());
+        return donor;
     }
 
     private static void updateProfile(Profile profile, DonorUpsertRequest input) {
@@ -127,6 +155,7 @@ public class DonorService {
     public static DonorResponse response(Donor donor, Profile profile) {
         return new DonorResponse(donor.getId(), donor.getUserId(), profile.getFullName(), donor.getAge(),
                 donor.getGender(), donor.getBloodGroup(), donor.getLastDonationDate(), profile.getCity(),
-                profile.getLocality(), donor.isAvailable(), donor.isActive(), donor.hasContactConsent());
+                profile.getLocality(), donor.isAvailable(), donor.isActive(), donor.hasContactConsent(),
+                donor.getLatitude(), donor.getLongitude(), donor.hasProfileDetailsConsent());
     }
 }

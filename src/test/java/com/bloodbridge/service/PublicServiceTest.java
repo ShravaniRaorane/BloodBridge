@@ -19,8 +19,9 @@ class PublicServiceTest {
     @Test
     void urgentPublicDataExcludesFlaggedRequestsAndPrivateContactFields() {
         BloodRequestRepository requests = mock(BloodRequestRepository.class);
-        BloodRequestService requestService = new BloodRequestService(requests, mock(ProfileRepository.class),
-                new NotificationService(mock(NotificationRepository.class)));
+        BloodRequestService requestService = new BloodRequestService(requests,
+                mock(com.bloodbridge.repository.DonorConnectionRepository.class), mock(ProfileRepository.class),
+                new NotificationService(mock(NotificationRepository.class)), new DonationCooldownService(90));
         PublicService service = new PublicService(mock(DonorRepository.class), requests, requestService);
         BloodRequest urgent = new BloodRequest(UUID.randomUUID(), UUID.randomUUID(), "Patient Secret", "O+",
                 "Public Hospital", "Sensitive street address", "City", "Neighborhood",
@@ -48,8 +49,9 @@ class PublicServiceTest {
     void publicActiveRequestCountExcludesFlaggedRequests() {
         BloodRequestRepository requests = mock(BloodRequestRepository.class);
         DonorRepository donors = mock(DonorRepository.class);
-        BloodRequestService requestService = new BloodRequestService(requests, mock(ProfileRepository.class),
-                new NotificationService(mock(NotificationRepository.class)));
+        BloodRequestService requestService = new BloodRequestService(requests,
+                mock(com.bloodbridge.repository.DonorConnectionRepository.class), mock(ProfileRepository.class),
+                new NotificationService(mock(NotificationRepository.class)), new DonationCooldownService(90));
         PublicService service = new PublicService(donors, requests, requestService);
         when(requests.findByStatusInAndRequiredDateBeforeForUpdate(anyList(), any())).thenReturn(List.of());
         when(requests.countByStatusInAndFlaggedFalse(List.of("pending", "matching", "matched"))).thenReturn(4L);

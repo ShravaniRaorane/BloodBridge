@@ -2,12 +2,14 @@ package com.bloodbridge.controller;
 
 import com.bloodbridge.dto.ConnectionResponse;
 import com.bloodbridge.dto.MatchResult;
+import com.bloodbridge.dto.MatchingDonorHistoryResponse;
 import com.bloodbridge.dto.MatchingConnectionRequest;
 import com.bloodbridge.security.AuthUser;
 import com.bloodbridge.service.MatchingService;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -31,8 +33,18 @@ public class MatchingController {
     public List<MatchResult> findDonors(@AuthenticationPrincipal AuthUser user,
                                         @RequestParam String bloodGroup,
                                         @RequestParam String city,
-                                        @RequestParam(required = false) String locality) {
-        return matchingService.searchDonors(user, bloodGroup, city, locality);
+                                        @RequestParam(required = false) String locality,
+                                        @RequestParam(required = false) Double latitude,
+                                        @RequestParam(required = false) Double longitude,
+                                        @RequestParam(required = false) Integer radiusKm) {
+        return matchingService.searchDonors(user, bloodGroup, city, locality,
+                latitude, longitude, radiusKm);
+    }
+
+    @GetMapping("/donors/{donorId}")
+    public MatchingDonorHistoryResponse donorHistory(@AuthenticationPrincipal AuthUser user,
+                                                      @PathVariable UUID donorId) {
+        return matchingService.donorHistory(user, donorId);
     }
 
     @PostMapping("/connections")

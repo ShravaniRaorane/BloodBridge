@@ -10,5 +10,6 @@ public record MatchResult(
         String city,
         String locality,
         LocalDate lastDonationDate,
-        String matchReason) {
+        String matchReason,
+        Double distanceKm) {
 }

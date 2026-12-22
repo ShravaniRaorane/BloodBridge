@@ -5,13 +5,16 @@ import com.bloodbridge.entity.Profile;
 import com.bloodbridge.dto.BloodRequestCreateRequest;
 import com.bloodbridge.exception.ApiException;
 import com.bloodbridge.repository.BloodRequestRepository;
+import com.bloodbridge.repository.DonorConnectionRepository;
 import com.bloodbridge.repository.NotificationRepository;
 import com.bloodbridge.repository.ProfileRepository;
 import com.bloodbridge.security.AuthUser;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 import java.time.LocalDate;
 
@@ -22,14 +25,15 @@ import static org.mockito.Mockito.*;
 class BloodRequestServiceTest {
 
     private final BloodRequestRepository requestRepository = mock(BloodRequestRepository.class);
+    private final DonorConnectionRepository connectionRepository = mock(DonorConnectionRepository.class);
     private final ProfileRepository profileRepository = mock(ProfileRepository.class);
     private final NotificationRepository notificationRepository = mock(NotificationRepository.class);
     private BloodRequestService service;
 
     @BeforeEach
     void setUp() {
-        service = new BloodRequestService(requestRepository, profileRepository,
-                new NotificationService(notificationRepository));
+        service = new BloodRequestService(requestRepository, connectionRepository, profileRepository,
+                new NotificationService(notificationRepository), new DonationCooldownService(90));
     }
 
     @Test
@@ -83,6 +87,81 @@ class BloodRequestServiceTest {
     }
 
     @Test
+    void ownerCanDeleteExpiredRequestAndItsUnresolvedConnections() {
+        UUID ownerId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        BloodRequest request = request(requestId, ownerId);
+        request.setStatus("expired");
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(connectionRepository.countByRequestIdAndStatuses(requestId, List.of("accepted", "completed")))
+                .thenReturn(0L);
+
+        service.deleteExpired(new AuthUser(ownerId, null, "seeker"), requestId);
+
+        verify(connectionRepository).deleteAllByRequestId(requestId);
+        verify(requestRepository).delete(request);
+    }
+
+    @Test
+    void expiredRequestDeletionRequiresOwnerOrAdminAndProtectsAcceptedOrCompletedHistory() {
+        UUID ownerId = UUID.randomUUID();
+        UUID otherId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        BloodRequest request = request(requestId, ownerId);
+        request.setStatus("expired");
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(connectionRepository.countByRequestIdAndStatuses(requestId, List.of("accepted", "completed")))
+                .thenReturn(1L);
+
+        assertThatThrownBy(() -> service.deleteExpired(new AuthUser(otherId, null, "seeker"), requestId))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("do not own");
+        assertThatThrownBy(() -> service.deleteExpired(new AuthUser(ownerId, null, "seeker"), requestId))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("accepted or completed");
+
+        verify(connectionRepository, never()).deleteAllByRequestId(requestId);
+        verify(requestRepository, never()).delete(request);
+    }
+
+    @Test
+    void adminCanDeleteExpiredRequest() {
+        UUID ownerId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        BloodRequest request = request(requestId, ownerId);
+        request.setStatus("expired");
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+        when(connectionRepository.countByRequestIdAndStatuses(requestId, List.of("accepted", "completed")))
+                .thenReturn(0L);
+
+        service.deleteExpired(new AuthUser(adminId, null, "admin"), requestId);
+
+        verify(connectionRepository).deleteAllByRequestId(requestId);
+        verify(requestRepository).delete(request);
+    }
+
+    @Test
+    void cannotDeleteARequestBeforeItExpires() {
+        UUID ownerId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        BloodRequest request = request(requestId, ownerId);
+        request.setStatus("matching");
+        when(requestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(requestRepository.findByIdForUpdate(requestId)).thenReturn(Optional.of(request));
+
+        assertThatThrownBy(() -> service.deleteExpired(new AuthUser(ownerId, null, "seeker"), requestId))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("Only expired");
+
+        verifyNoInteractions(connectionRepository);
+        verify(requestRepository, never()).delete(request);
+    }
+
+    @Test
     void scheduledExpiryClosesOnlyOverdueActiveRequests() {
         BloodRequest overdue = request(UUID.randomUUID(), UUID.randomUUID());
         overdue.setRequiredDate(LocalDate.now().minusDays(1));
@@ -126,14 +205,25 @@ class BloodRequestServiceTest {
                 .hasMessageContaining("Consent is required");
         verify(requestRepository, never()).save(any());
 
-        assertThat(service.create(user, createInput(true)).status()).isEqualTo("pending");
+        var created = service.create(user, createInput(true, true));
+        assertThat(created.status()).isEqualTo("pending");
+        assertThat(created.latitude()).isEqualTo(40.0);
+        assertThat(created.longitude()).isEqualTo(-74.0);
+        assertThat(created.radiusKm()).isEqualTo(10);
+        ArgumentCaptor<BloodRequest> savedRequest = ArgumentCaptor.forClass(BloodRequest.class);
+        verify(requestRepository).save(savedRequest.capture());
+        assertThat(savedRequest.getValue().isShareAdditionalDetails()).isTrue();
         verify(notificationRepository).save(any());
     }
 
     private static BloodRequestCreateRequest createInput(boolean consent) {
+        return createInput(consent, false);
+    }
+
+    private static BloodRequestCreateRequest createInput(boolean consent, boolean shareAdditionalDetails) {
         return new BloodRequestCreateRequest("Patient", "O+", 2, "Hospital", "Street",
                 "City", "Locality", "Contact", "5551234567", "urgent",
-                LocalDate.now(), "Details", consent);
+                LocalDate.now(), "Details", consent, 40.0, -74.0, null, shareAdditionalDetails);
     }
 
     private static BloodRequest request(UUID id, UUID owner) {

@@ -5,7 +5,7 @@ const validRequest = {
   patientName: 'A Patient', bloodGroup: 'O+', unitsRequired: '2', hospitalName: 'City Hospital',
   hospitalAddress: '10 Main Street', city: 'Springfield', locality: '', contactPerson: 'Alex',
   contactNumber: '+1 555 0100', urgency: 'urgent', requiredDate: '2027-01-02',
-  additionalDetails: '', consentGiven: true,
+  additionalDetails: '', consentGiven: true, latitude: '', longitude: '', radiusKm: '10',
 }
 
 describe('blood request validation', () => {
@@ -22,19 +22,29 @@ describe('blood request validation', () => {
     expect(errors).toHaveProperty('requiredDate')
     expect(errors).toHaveProperty('consentGiven')
   })
+
+  it('validates optional coordinates and matching radius', () => {
+    const errors = validateBloodRequest({
+      ...validRequest, latitude: '91', longitude: '-181', radiusKm: '101',
+    }, '2027-01-01')
+    expect(errors).toHaveProperty('latitude')
+    expect(errors).toHaveProperty('longitude')
+    expect(errors).toHaveProperty('radiusKm')
+  })
 })
 
 describe('donor and profile validation', () => {
   it('enforces donor age, blood group, consent and donation date rules', () => {
     const errors = validateDonor({
       bloodGroup: 'invalid', age: 17, gender: '', lastDonationDate: '2027-01-02',
-      phone: '', city: '', locality: '', contactConsent: false,
+      phone: '', city: '', locality: '', contactConsent: false, latitude: 'abc', longitude: '',
     }, '2027-01-01')
     expect(errors).toHaveProperty('bloodGroup')
     expect(errors).toHaveProperty('age')
     expect(errors).toHaveProperty('gender')
     expect(errors).toHaveProperty('lastDonationDate')
     expect(errors).toHaveProperty('contactConsent')
+    expect(errors).toHaveProperty('latitude')
   })
 
   it('allows an existing donor to revoke contact consent', () => {

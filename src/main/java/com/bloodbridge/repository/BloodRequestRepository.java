@@ -20,7 +20,7 @@ public interface BloodRequestRepository extends JpaRepository<BloodRequest, UUID
 
     @Query(value = """
             select request from BloodRequest request
-            where lower(request.status) in ('pending', 'matching')
+            where lower(request.status) in ('pending', 'matching', 'matched')
               and request.requiredDate >= :today
               and request.flagged = false
               and request.requesterId <> :requesterId
@@ -32,6 +32,9 @@ public interface BloodRequestRepository extends JpaRepository<BloodRequest, UUID
               and (:neededWithinDays < 0 or request.requiredDate <= :requiredBy)
               and (:hospital = '' or lower(coalesce(request.hospitalName, '')) like concat('%', :hospital, '%'))
               and (:minUnits = 0 or request.unitsRequired >= :minUnits)
+              and (select count(connection.id) from DonorConnection connection
+                   where connection.requestId = request.id
+                     and lower(connection.status) in ('accepted', 'completed')) < request.unitsRequired
               and (:hideOffered = false or not exists (
                     select connection.id from DonorConnection connection
                     where connection.requestId = request.id and connection.donorId = :donorId
@@ -63,7 +66,7 @@ public interface BloodRequestRepository extends JpaRepository<BloodRequest, UUID
             """,
             countQuery = """
             select count(request) from BloodRequest request
-            where lower(request.status) in ('pending', 'matching')
+            where lower(request.status) in ('pending', 'matching', 'matched')
               and request.requiredDate >= :today
               and request.flagged = false
               and request.requesterId <> :requesterId
@@ -75,6 +78,9 @@ public interface BloodRequestRepository extends JpaRepository<BloodRequest, UUID
               and (:neededWithinDays < 0 or request.requiredDate <= :requiredBy)
               and (:hospital = '' or lower(coalesce(request.hospitalName, '')) like concat('%', :hospital, '%'))
               and (:minUnits = 0 or request.unitsRequired >= :minUnits)
+              and (select count(connection.id) from DonorConnection connection
+                   where connection.requestId = request.id
+                     and lower(connection.status) in ('accepted', 'completed')) < request.unitsRequired
               and (:hideOffered = false or not exists (
                     select connection.id from DonorConnection connection
                     where connection.requestId = request.id and connection.donorId = :donorId
@@ -100,13 +106,16 @@ public interface BloodRequestRepository extends JpaRepository<BloodRequest, UUID
 
     @Query("""
             select distinct request.city from BloodRequest request
-            where lower(request.status) in ('pending', 'matching')
+            where lower(request.status) in ('pending', 'matching', 'matched')
               and request.requiredDate >= :today
               and request.flagged = false
               and request.requesterId <> :requesterId
               and upper(request.bloodGroup) in :compatibleGroups
               and request.city is not null
               and trim(request.city) <> ''
+              and (select count(connection.id) from DonorConnection connection
+                   where connection.requestId = request.id
+                     and lower(connection.status) in ('accepted', 'completed')) < request.unitsRequired
             """)
     List<String> findDonationCities(
             @Param("requesterId") UUID requesterId,

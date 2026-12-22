@@ -36,10 +36,20 @@ uses O(1) space relative to the application dataset.
 
 ## Sorting — donor match ranking
 
-The eligible candidates are sorted by same locality, same city, availability,
-then oldest last-donation date. Sorting costs O(n log n) time and O(n) space
-for the candidate and result lists. Ineligible, unavailable, inactive, or
-non-consenting donors are excluded before results are returned.
+The eligible candidates are sorted by exact blood-group match, known distance
+ascending, same locality, same city, availability, then oldest last-donation
+date. Sorting costs O(n log n) time and O(n) space for the candidate and result
+lists. Ineligible, unavailable, inactive, or non-consenting donors are excluded
+before results are returned.
+
+## Distance radius matching
+
+When both a request and donor have coordinates, `DonorMatcher` uses the
+haversine distance to exclude donors outside the request radius and ranks
+remaining candidates by exact blood-group match, distance, then the existing
+location and donation-date ordering. Candidates missing coordinates remain
+eligible with an unknown distance and rank after known distances. Match results
+return distance rounded to one decimal place, never donor coordinates.
 
 ## PriorityQueue — request priority
 

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { api, getErrorMessage } from '../api/client'
 import { Button, ConfirmDialog, EmptyState, FormField, InlineAlert, LoadingState, PageTitle, Pagination, StatusBadge } from '../components/UI'
 import { useToast } from '../components/ToastProvider'
+import { formatDateOnly } from '../lib/date'
 import { useQuery } from '../lib/useQuery'
 import { requestStatusLabel } from '../lib/requestStatus'
 
@@ -47,7 +48,7 @@ export function AdminDashboardPage() {
     <PageTitle eyebrow="OVERVIEW" title="Admin Dashboard" description="Access limited to approved admin emails. Every action is logged." />
     {statsError && <InlineAlert kind="error">{getErrorMessage(statsError)} <Button variant="subtle" onClick={reloadStats}>Try again</Button></InlineAlert>}
     <div className="admin-stat-grid">
-      {statsLoading && <AdminSkeleton count={6} />}
+      {statsLoading && <AdminSkeleton count={7} />}
       {stats && <>
         <AdminStat icon={Users} label="Total users" value={stats.totalUsers} />
         <AdminStat icon={HeartHandshake} label="Registered donors" value={stats.totalDonors} />
@@ -55,6 +56,7 @@ export function AdminDashboardPage() {
         <AdminStat icon={Activity} label="Active requests" value={stats.activeRequests} />
         <AdminStat icon={Flag} label="Critical requests" value={stats.criticalRequests} critical />
         <AdminStat icon={HeartHandshake} label="Fulfilled" value={stats.fulfilledRequests} />
+        <AdminStat icon={HeartHandshake} label="Completed donations" value={stats.completedDonations} />
       </>}
     </div>
     <div className="admin-overview-grid">
@@ -193,6 +195,12 @@ function RequestRow({ request, onUpdated, compact = false }) {
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
   const idempotencyKey = useRef(null)
+  const canHaveAcceptedConnections = ['matched', 'fulfilled', 'expired'].includes(request.status?.toLowerCase())
+  const { data: connections, reload: reloadConnections } = useQuery(async () => {
+    if (!canHaveAcceptedConnections) return []
+    const { data } = await api.get(`/api/requests/${request.id}/connections`)
+    return data.filter((connection) => ['accepted', 'completed'].includes(connection.status?.toLowerCase()))
+  }, [request.id, request.status], { initialValue: [] })
   useEffect(() => setSelectedStatus(request.status), [request.status])
   const statusOptions = {
     pending: ['pending', 'matching', 'matched', 'fulfilled', 'cancelled'],
@@ -232,6 +240,34 @@ function RequestRow({ request, onUpdated, compact = false }) {
       if ([404, 409].includes(failure.response?.status)) onUpdated()
     } finally { setBusy(false) }
   }
+  const completeDonation = async () => {
+    const connectionId = confirm.slice('complete:'.length)
+    setBusy(true)
+    try {
+      await api.patch(`/api/connections/${connectionId}/complete`, {})
+      toast('Donation marked completed.')
+      setConfirm('')
+      reloadConnections()
+      onUpdated()
+    } catch (failure) {
+      toast(getErrorMessage(failure), 'error')
+      if ([404, 409].includes(failure.response?.status)) reloadConnections()
+    } finally { setBusy(false) }
+  }
+  const deleteExpiredRequest = async () => {
+    setBusy(true)
+    try {
+      await api.delete(`/api/admin/requests/${request.id}/expired`, {
+        headers: { 'Idempotency-Key': idempotencyKey.current },
+      })
+      toast('Expired request deleted.')
+      cancelConfirmation()
+      onUpdated()
+    } catch (failure) {
+      toast(getErrorMessage(failure), 'error')
+      if ([404, 409].includes(failure.response?.status)) onUpdated()
+    } finally { setBusy(false) }
+  }
   const confirmAction = (action) => {
     idempotencyKey.current = window.crypto.randomUUID()
     setConfirm(action)
@@ -252,11 +288,23 @@ function RequestRow({ request, onUpdated, compact = false }) {
           <FormField id={`status-${request.id}`} label="Update status"><select id={`status-${request.id}`} value={selectedStatus} onChange={(event) => setSelectedStatus(event.target.value)}>{statusOptions.map((status) => <option key={status} value={status}>{requestStatusLabel(status)}</option>)}</select></FormField>
           <Button variant="outline" className="button-small" disabled={selectedStatus === request.status || statusOptions.length === 1} onClick={() => confirmAction('status')}>Update status</Button>
           <Button variant={request.flagged ? 'danger-outline' : 'subtle'} className="button-small" onClick={() => confirmAction('flag')}>{request.flagged ? 'Unflag' : 'Flag'}</Button>
+          {request.status?.toLowerCase() === 'expired' && <Button variant="danger-outline" className="button-small" onClick={() => confirmAction('delete')}>Delete expired request</Button>}
         </div>
       </div>
     </article>
+    {connections.length > 0 && <section className="admin-completed-connections" aria-label="Accepted donor connections">
+      {connections.map((connection) => <div key={connection.id} className="admin-completed-connection">
+        <span>Connection {connection.id.slice(0, 8)}</span>
+        {connection.status?.toLowerCase() === 'completed'
+          ? <span><StatusBadge>Completed</StatusBadge> {formatDateTime(connection.completedAt)}</span>
+          : <Button type="button" className="button-small" variant="outline" disabled={busy}
+            onClick={() => setConfirm(`complete:${connection.id}`)}>Mark completed</Button>}
+      </div>)}
+    </section>}
     {confirm === 'status' && <ConfirmDialog title="Update request status?" description={`Change this request from ${requestStatusLabel(request.status)} to ${requestStatusLabel(selectedStatus)}? This action will be recorded in the audit log.`} confirmLabel="Update status" busy={busy} onCancel={() => !busy && cancelConfirmation()} onConfirm={saveStatus} />}
     {confirm === 'flag' && <ConfirmDialog title={request.flagged ? 'Remove this flag?' : 'Flag this request?'} description={request.flagged ? 'This request will no longer appear in Flagged Items.' : 'This request will appear in Flagged Items for administrator follow-up.'} confirmLabel={request.flagged ? 'Remove flag' : 'Flag request'} busy={busy} onCancel={() => !busy && cancelConfirmation()} onConfirm={toggleFlag} />}
+    {confirm === 'delete' && <ConfirmDialog title="Delete this expired request permanently?" description="Outstanding and declined connections will also be removed. Requests with accepted donors or completed donations cannot be deleted. This action will be recorded in the audit log." confirmLabel="Delete expired request" danger busy={busy} onCancel={() => !busy && cancelConfirmation()} onConfirm={deleteExpiredRequest} />}
+    {confirm.startsWith('complete:') && <ConfirmDialog title="Mark donation completed?" description="Confirm that the donor has actually completed this donation." confirmLabel="Mark completed" busy={busy} onCancel={() => !busy && setConfirm('')} onConfirm={completeDonation} />}
   </>
 }
 
@@ -310,8 +358,7 @@ function AdminSkeleton({ count, rows = false }) {
 }
 
 function formatDate(value) {
-  if (!value) return 'Date not specified'
-  return new Date(`${value}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  return formatDateOnly(value)
 }
 
 function formatDateTime(value) {

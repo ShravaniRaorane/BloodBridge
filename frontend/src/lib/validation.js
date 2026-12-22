@@ -1,3 +1,5 @@
+import { getLocalDateString } from './date'
+
 const BLOOD_GROUPS = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-']
 const PHONE = /^[0-9+ -]{7,15}$/
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -19,7 +21,21 @@ function validDate(value) {
     && date.getDate() === day
 }
 
-export function validateBloodRequest(form, today = new Date().toISOString().slice(0, 10)) {
+function validateCoordinates(form, errors) {
+  for (const [key, label, min, max] of [
+    ['latitude', 'Latitude', -90, 90],
+    ['longitude', 'Longitude', -180, 180],
+  ]) {
+    const value = form[key]
+    if (value === undefined || value === null || value === '') continue
+    const numeric = Number(value)
+    if (!Number.isFinite(numeric) || numeric < min || numeric > max) {
+      errors[key] = `${label} must be between ${min} and ${max}.`
+    }
+  }
+}
+
+export function validateBloodRequest(form, today = getLocalDateString()) {
   const errors = {}
   const checkText = (key, label, max) => {
     if (!required(form[key])) errors[key] = `${label} is required.`
@@ -39,11 +55,16 @@ export function validateBloodRequest(form, today = new Date().toISOString().slic
   if (!['critical', 'urgent', 'normal'].includes(String(form.urgency).toLowerCase())) errors.urgency = 'Choose an urgency level.'
   if (!validDate(form.requiredDate) || form.requiredDate < today) errors.requiredDate = 'Choose today or a future date.'
   if (!maxLength(form.additionalDetails, 1000)) errors.additionalDetails = 'Details must be 1000 characters or fewer.'
+  validateCoordinates(form, errors)
+  const radiusKm = Number(form.radiusKm ?? 10)
+  if (!Number.isInteger(radiusKm) || radiusKm < 1 || radiusKm > 100) {
+    errors.radiusKm = 'Matching radius must be a whole number from 1 to 100 km.'
+  }
   if (!form.consentGiven) errors.consentGiven = 'Consent is required to submit this request.'
   return errors
 }
 
-export function validateDonor(form, today = new Date().toISOString().slice(0, 10),
+export function validateDonor(form, today = getLocalDateString(),
   { requireContactConsent = true } = {}) {
   const errors = {}
   if (!BLOOD_GROUPS.includes(form.bloodGroup)) errors.bloodGroup = 'Choose a valid blood group.'
@@ -56,6 +77,7 @@ export function validateDonor(form, today = new Date().toISOString().slice(0, 10
   if (form.phone && !PHONE.test(form.phone)) errors.phone = 'Enter a phone number of 7–15 characters using digits, spaces, + or -.'
   if (!maxLength(form.city, 100)) errors.city = 'City must be 100 characters or fewer.'
   if (!maxLength(form.locality, 100)) errors.locality = 'Locality must be 100 characters or fewer.'
+  validateCoordinates(form, errors)
   if (requireContactConsent && !form.contactConsent) errors.contactConsent = 'Contact consent is required to register as a donor.'
   return errors
 }

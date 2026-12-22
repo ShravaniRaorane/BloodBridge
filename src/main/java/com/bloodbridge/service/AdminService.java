@@ -3,7 +3,7 @@ package com.bloodbridge.service;
 import com.bloodbridge.dto.AdminStatsResponse;
 import com.bloodbridge.dto.AdminAuditLogResponse;
 import com.bloodbridge.dto.AdminBloodRequestResponse;
-import com.bloodbridge.dto.DonorResponse;
+import com.bloodbridge.dto.AdminDonorResponse;
 import com.bloodbridge.dto.PageResponse;
 import com.bloodbridge.entity.AdminAuditLog;
 import com.bloodbridge.entity.BloodRequest;
@@ -13,6 +13,7 @@ import com.bloodbridge.exception.ApiException;
 import com.bloodbridge.repository.AdminAuditLogRepository;
 import com.bloodbridge.repository.BloodRequestRepository;
 import com.bloodbridge.repository.DonorRepository;
+import com.bloodbridge.repository.DonorConnectionRepository;
 import com.bloodbridge.repository.ProfileRepository;
 import com.bloodbridge.security.AuthUser;
 import org.slf4j.Logger;
@@ -44,6 +45,7 @@ public class AdminService {
 
     private final ProfileRepository profileRepository;
     private final DonorRepository donorRepository;
+    private final DonorConnectionRepository connectionRepository;
     private final BloodRequestRepository requestRepository;
     private final BloodRequestService requestService;
     private final AdminAuditLogRepository auditLogRepository;
@@ -51,11 +53,13 @@ public class AdminService {
     private final ConcurrentHashMap<UUID, MutationWindow> mutationWindows = new ConcurrentHashMap<>();
 
     public AdminService(ProfileRepository profileRepository, DonorRepository donorRepository,
+                        DonorConnectionRepository connectionRepository,
                         BloodRequestRepository requestRepository, BloodRequestService requestService,
                         AdminAuditLogRepository auditLogRepository,
                         NotificationService notificationService) {
         this.profileRepository = profileRepository;
         this.donorRepository = donorRepository;
+        this.connectionRepository = connectionRepository;
         this.requestRepository = requestRepository;
         this.requestService = requestService;
         this.auditLogRepository = auditLogRepository;
@@ -69,12 +73,13 @@ public class AdminService {
                 donorRepository.countByActiveTrueAndAvailabilityTrue(),
                 requestRepository.countByStatusIn(ACTIVE_STATUSES),
                 requestRepository.countByUrgencyAndStatusIn("critical", ACTIVE_STATUSES),
-                requestRepository.countByStatus("fulfilled"));
+                requestRepository.countByStatus("fulfilled"),
+                connectionRepository.countByStatusIgnoreCase("completed"));
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<DonorResponse> donors(AuthUser admin, String bloodGroup, String city, String search,
-                                              Boolean active, Boolean availability, int page, int size) {
+    public PageResponse<AdminDonorResponse> donors(AuthUser admin, String bloodGroup, String city, String search,
+                                                   Boolean active, Boolean availability, int page, int size) {
         requireAdmin(admin);
         validatePagination(page, size);
         String normalizedGroup = bloodGroup(bloodGroup);
@@ -87,8 +92,8 @@ public class AdminService {
         Map<UUID, Profile> profiles = new HashMap<>();
         profileRepository.findAllById(donors.getContent().stream().map(Donor::getUserId).toList())
                 .forEach(profile -> profiles.put(profile.getId(), profile));
-        List<DonorResponse> content = donors.getContent().stream()
-                .map(donor -> DonorService.response(donor, profiles.get(donor.getUserId())))
+        List<AdminDonorResponse> content = donors.getContent().stream()
+                .map(donor -> AdminDonorResponse.from(donor, profiles.get(donor.getUserId())))
                 .toList();
         return donorPageResponse(donors, content);
     }
@@ -112,7 +117,7 @@ public class AdminService {
     }
 
     @Transactional
-    public DonorResponse deactivateDonor(AuthUser admin, UUID donorId, String idempotencyKey) {
+    public AdminDonorResponse deactivateDonor(AuthUser admin, UUID donorId, String idempotencyKey) {
         requireAdmin(admin);
         validateIdempotencyKey(idempotencyKey);
         Donor donor = donorRepository.findByIdForUpdate(donorId)
@@ -121,7 +126,7 @@ public class AdminService {
         if (prior != null) {
             Profile profile = profileRepository.findById(donor.getUserId())
                     .orElseThrow(() -> ApiException.notFound("Profile not found"));
-            return DonorService.response(donor, profile);
+            return AdminDonorResponse.from(donor, profile);
         }
         boolean wasActive = donor.isActive();
         if (!wasActive) {
@@ -131,18 +136,19 @@ public class AdminService {
                 audit(admin, "deactivate", "donor", donorId,
                         Map.of("previousActive", false, "active", false, "unchanged", true), idempotencyKey);
             }
-            return DonorService.response(donor, profile);
+            return AdminDonorResponse.from(donor, profile);
         }
         donor.setActive(false);
         donor.setAvailable(false);
         donor.setContactConsent(false);
+        donor.setProfileDetailsConsent(false);
         donorRepository.save(donor);
         audit(admin, "deactivate", "donor", donorId,
                 Map.of("previousActive", wasActive, "active", false, "availability", false,
-                        "contactConsent", false), idempotencyKey);
+                        "contactConsent", false, "profileDetailsConsent", false), idempotencyKey);
         Profile profile = profileRepository.findById(donor.getUserId())
                 .orElseThrow(() -> ApiException.notFound("Profile not found"));
-        return DonorService.response(donor, profile);
+        return AdminDonorResponse.from(donor, profile);
     }
 
     @Transactional
@@ -209,6 +215,20 @@ public class AdminService {
         return AdminBloodRequestResponse.from(request);
     }
 
+    @Transactional
+    public void deleteExpiredRequest(AuthUser admin, UUID requestId, String idempotencyKey) {
+        requireAdmin(admin);
+        validateIdempotencyKey(idempotencyKey);
+        AdminAuditLog prior = findIdempotentReplay(
+                idempotencyKey, "delete_expired", "blood_request", requestId.toString());
+        if (prior != null) {
+            return;
+        }
+        requestService.deleteExpired(admin, requestId);
+        audit(admin, "delete_expired", "blood_request", requestId,
+                Map.of("status", "expired"), idempotencyKey);
+    }
+
     @Transactional(readOnly = true)
     public PageResponse<AdminAuditLogResponse> auditLogs(AuthUser admin, String action, String targetType,
                                                          int page, int size) {
@@ -268,7 +288,8 @@ public class AdminService {
                 page.getSize(), page.getTotalPages());
     }
 
-    private static PageResponse<DonorResponse> donorPageResponse(Page<Donor> page, List<DonorResponse> content) {
+    private static PageResponse<AdminDonorResponse> donorPageResponse(
+            Page<Donor> page, List<AdminDonorResponse> content) {
         return new PageResponse<>(content, page.getTotalElements(), page.getNumber(),
                 page.getSize(), page.getTotalPages());
     }

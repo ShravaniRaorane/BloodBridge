@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check, ChevronLeft, ChevronRight, LoaderCircle } from 'lucide-react'
 
 export function Button({ children, variant = 'primary', className = '', loading = false, ...props }) {
@@ -38,9 +38,48 @@ export function PageTitle({ eyebrow, title, description, actions }) {
 }
 
 export function ConfirmDialog({ title, description, confirmLabel = 'Confirm', onConfirm, onCancel, danger = false, busy = false }) {
+  const dialogRef = useRef(null)
+  const busyRef = useRef(busy)
+  const cancelRef = useRef(onCancel)
+  busyRef.current = busy
+  cancelRef.current = onCancel
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    const previousFocus = document.activeElement
+    const focusable = () => [...dialog.querySelectorAll(
+      'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )]
+    focusable()[0]?.focus()
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !busyRef.current) {
+        event.preventDefault()
+        cancelRef.current()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const items = focusable()
+      if (!items.length) return
+      if (event.shiftKey && document.activeElement === items[0]) {
+        event.preventDefault()
+        items[items.length - 1].focus()
+      } else if (!event.shiftKey && document.activeElement === items[items.length - 1]) {
+        event.preventDefault()
+        items[0].focus()
+      }
+    }
+
+    dialog.addEventListener('keydown', handleKeyDown)
+    return () => {
+      dialog.removeEventListener('keydown', handleKeyDown)
+      if (previousFocus?.isConnected) previousFocus.focus()
+    }
+  }, [])
+
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onCancel() }}>
-      <section className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-description">
+      <section ref={dialogRef} className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-description">
         <h2 id="confirm-title">{title}</h2><p id="confirm-description">{description}</p>
         <div className="dialog-actions"><Button type="button" variant="subtle" disabled={busy} onClick={onCancel}>Cancel</Button><Button type="button" variant={danger ? 'danger' : 'primary'} loading={busy} onClick={onConfirm}>{confirmLabel}</Button></div>
       </section>
@@ -52,9 +91,9 @@ export function Pagination({ page, pageCount, onChange }) {
   if (pageCount <= 1) return null
   return (
     <nav className="pagination" aria-label="Pagination">
-      <button className="button button-subtle button-small" disabled={page <= 1} aria-label="Previous page" onClick={() => onChange(page - 1)}><ChevronLeft size={17} /> Previous</button>
+      <button type="button" className="button button-subtle button-small" disabled={page <= 1} aria-label="Previous page" onClick={() => onChange(page - 1)}><ChevronLeft size={17} /> Previous</button>
       <span>Page {page} of {pageCount}</span>
-      <button className="button button-subtle button-small" disabled={page >= pageCount} aria-label="Next page" onClick={() => onChange(page + 1)}>Next <ChevronRight size={17} /></button>
+      <button type="button" className="button button-subtle button-small" disabled={page >= pageCount} aria-label="Next page" onClick={() => onChange(page + 1)}>Next <ChevronRight size={17} /></button>
     </nav>
   )
 }

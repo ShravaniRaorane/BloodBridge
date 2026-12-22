@@ -16,8 +16,20 @@ public record ConnectionResponse(
         String initiatedBy,
         String directionLabel,
         boolean canRespond,
-        boolean canDecline) {
+        boolean canDecline,
+        RequestDetails requestDetails,
+        DonorProfile donorProfile,
+        Instant completedAt,
+        String thankYouNote) {
 
     public record ContactDetails(String fullName, String phone, String city, String locality, String hospitalAddress) {
+    }
+
+    public record RequestDetails(String bloodGroup, String hospitalName, String hospitalAddress, String city,
+                                 String locality, int unitsRequired, String urgency, LocalDate requiredDate,
+                                 String status, String additionalDetails) {
+    }
+
+    public record DonorProfile(String fullName, int age, LocalDate lastDonationDate) {
     }
 }

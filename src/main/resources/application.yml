@@ -21,6 +21,9 @@ spring:
     baseline-version: 1
 
 app:
+  time-zone: ${APP_TIME_ZONE:Asia/Kolkata}
+  donation:
+    cooldown-days: ${DONATION_COOLDOWN_DAYS:90}
   admin:
     emails: ${ADMIN_EMAILS:}
   supabase:

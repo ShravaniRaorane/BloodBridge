@@ -2,6 +2,7 @@ package com.bloodbridge.dsa;
 
 import com.bloodbridge.dto.MatchResult;
 import com.bloodbridge.entity.Donor;
+import com.bloodbridge.util.DistanceCalculator;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -25,6 +26,12 @@ public class DonorMatcher {
 
     public ArrayList<MatchResult> match(ArrayList<Donor> donors, String recipientBloodGroup,
                                         String city, String locality) {
+        return match(donors, recipientBloodGroup, city, locality, null, null, 10);
+    }
+
+    public ArrayList<MatchResult> match(ArrayList<Donor> donors, String recipientBloodGroup,
+                                        String city, String locality, Double requestLatitude,
+                                        Double requestLongitude, int radiusKm) {
         HashMap<String, List<Donor>> donorsByBloodGroup = new HashMap<>();
         for (Donor donor : donors) {
             if (donor == null || donor.getBloodGroup() == null) {
@@ -35,27 +42,37 @@ public class DonorMatcher {
         }
 
         Set<String> compatibleGroups = compatibilityService.compatibleDonorGroups(recipientBloodGroup);
-        ArrayList<Donor> eligible = new ArrayList<>();
+        ArrayList<RankedDonor> eligible = new ArrayList<>();
         for (Map.Entry<String, List<Donor>> group : donorsByBloodGroup.entrySet()) {
             if (compatibleGroups.contains(group.getKey())) {
                 for (Donor donor : group.getValue()) {
                     if (donor.isActive() && donor.isAvailable() && donor.hasContactConsent()) {
-                        eligible.add(donor);
+                        Double distanceKm = distanceKm(donor, requestLatitude, requestLongitude);
+                        if (distanceKm == null || distanceKm <= radiusKm) {
+                            eligible.add(new RankedDonor(donor, distanceKm));
+                        }
                     }
                 }
             }
         }
 
         eligible.sort(Comparator
-                .comparingInt((Donor donor) -> locationRank(donor, city, locality))
-                .thenComparing(Donor::isAvailable, Comparator.reverseOrder())
-                .thenComparing(Donor::getLastDonationDate,
+                .comparingInt((RankedDonor candidate) ->
+                        exactMatchRank(candidate.donor(), recipientBloodGroup))
+                .thenComparingInt(candidate -> candidate.distanceKm() == null ? 1 : 0)
+                .thenComparing(RankedDonor::distanceKm,
+                        Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparingInt(candidate ->
+                        locationRank(candidate.donor(), city, locality))
+                .thenComparing(candidate -> candidate.donor().isAvailable(), Comparator.reverseOrder())
+                .thenComparing(candidate -> candidate.donor().getLastDonationDate(),
                         Comparator.nullsFirst(Comparator.naturalOrder())));
 
         Set<UUID> donorIds = new HashSet<>();
         Set<String> normalizedPhones = new HashSet<>();
         ArrayList<MatchResult> results = new ArrayList<>(eligible.size());
-        for (Donor donor : eligible) {
+        for (RankedDonor candidate : eligible) {
+            Donor donor = candidate.donor();
             if (!donorIds.add(donor.getId())) {
                 continue;
             }
@@ -65,9 +82,26 @@ public class DonorMatcher {
             }
             results.add(new MatchResult(donor.getId(), donor.getMatchDisplayName(), donor.getBloodGroup(),
                     donor.getMatchCity(), donor.getMatchLocality(), donor.getLastDonationDate(),
-                    matchReason(donor, city, locality)));
+                    matchReason(donor, city, locality), roundDistance(candidate.distanceKm())));
         }
         return results;
+    }
+
+    private static int exactMatchRank(Donor donor, String recipientBloodGroup) {
+        return donor.getBloodGroup().equalsIgnoreCase(recipientBloodGroup) ? 0 : 1;
+    }
+
+    private static Double distanceKm(Donor donor, Double requestLatitude, Double requestLongitude) {
+        if (requestLatitude == null || requestLongitude == null
+                || donor.getLatitude() == null || donor.getLongitude() == null) {
+            return null;
+        }
+        return DistanceCalculator.calculateKm(requestLatitude, requestLongitude,
+                donor.getLatitude(), donor.getLongitude());
+    }
+
+    private static Double roundDistance(Double distanceKm) {
+        return distanceKm == null ? null : Math.round(distanceKm * 10.0) / 10.0;
     }
 
     private static int locationRank(Donor donor, String city, String locality) {
@@ -100,5 +134,8 @@ public class DonorMatcher {
         }
         String normalized = phone.replaceAll("[^0-9]", "");
         return normalized.isEmpty() ? null : normalized;
+    }
+
+    private record RankedDonor(Donor donor, Double distanceKm) {
     }
 }

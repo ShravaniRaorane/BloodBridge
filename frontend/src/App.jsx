@@ -7,7 +7,7 @@ import AdminRoute from './components/AdminRoute'
 import { Button, PageTitle } from './components/UI'
 import LandingPage from './pages/LandingPage'
 import { LoginPage, RegisterPage, ResetPasswordPage, UpdatePasswordPage } from './pages/AuthPages'
-import { DashboardPage, DonatePage, DonorPage, MatchesPage, ConnectionsPage, NotificationsPage, ProfilePage, RequestFormPage, RequestsPage } from './pages/UserPages'
+import { DashboardPage, DonatePage, DonorPage, DonationsPage, MatchesPage, ConnectionsPage, NotificationsPage, ProfilePage, RequestDetailsPage, RequestFormPage, RequestsPage } from './pages/UserPages'
 import { AdminAuditLogPage, AdminDashboardPage, AdminDonorsPage, AdminRequestsPage } from './pages/AdminPages'
 
 export default function App() {
@@ -31,9 +31,11 @@ export default function App() {
       <Route path="/dashboard" element={<ProtectedRoute requiredRole="seeker"><DashboardPage /></ProtectedRoute>} />
       <Route path="/requests/new" element={<ProtectedRoute requiredRole="seeker"><RequestFormPage /></ProtectedRoute>} />
       <Route path="/requests" element={<ProtectedRoute requiredRole="seeker"><RequestsPage /></ProtectedRoute>} />
+      <Route path="/requests/:requestId" element={<ProtectedRoute requiredRole="seeker"><RequestDetailsPage /></ProtectedRoute>} />
       <Route path="/donate" element={<ProtectedRoute requiredRole="seeker"><DonatePage /></ProtectedRoute>} />
       <Route path="/requests/:requestId/matches" element={<ProtectedRoute requiredRole="seeker"><MatchesPage /></ProtectedRoute>} />
       <Route path="/donor" element={<ProtectedRoute requiredRole="seeker"><DonorPage /></ProtectedRoute>} />
+      <Route path="/donations" element={<ProtectedRoute requiredRole="seeker"><DonationsPage /></ProtectedRoute>} />
       <Route path="/connections" element={<ProtectedRoute requiredRole="seeker"><ConnectionsPage /></ProtectedRoute>} />
       <Route path="/notifications" element={<NotificationsPage />} />
       <Route path="/profile" element={<ProfilePage />} />

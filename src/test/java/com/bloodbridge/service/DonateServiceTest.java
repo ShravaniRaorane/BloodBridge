@@ -45,7 +45,8 @@ class DonateServiceTest {
     private final NotificationRepository notificationRepository = mock(NotificationRepository.class);
     private final NotificationService notificationService = new NotificationService(notificationRepository);
     private final BloodRequestService requestService = new BloodRequestService(
-            requestRepository, mock(ProfileRepository.class), notificationService);
+            requestRepository, connectionRepository, mock(ProfileRepository.class), notificationService,
+            new DonationCooldownService(90));
     private final ConnectionService connectionService = mock(ConnectionService.class);
     private final DonateService service = new DonateService(requestRepository, donorRepository, connectionRepository,
             requestService, notificationService, new BloodCompatibilityService(), connectionService);
@@ -56,7 +57,10 @@ class DonateServiceTest {
         UUID donorId = UUID.randomUUID();
         Donor donor = donor(donorId, userId, "A+", true, true);
         BloodRequest critical = request(UUID.randomUUID(), UUID.randomUUID(), "A+", "critical");
+        critical.setAdditionalDetails("Shareable request details");
+        critical.setShareAdditionalDetails(true);
         BloodRequest normal = request(UUID.randomUUID(), UUID.randomUUID(), "AB+", "normal");
+        normal.setAdditionalDetails("Private additional details");
         BloodRequest incompatible = request(UUID.randomUUID(), UUID.randomUUID(), "O-", "urgent");
         BloodRequest ownRequest = request(UUID.randomUUID(), userId, "A+", "urgent");
         BloodRequest flagged = request(UUID.randomUUID(), UUID.randomUUID(), "A+", "urgent");
@@ -77,9 +81,13 @@ class DonateServiceTest {
         assertThat(result.items()).extracting(DonationRequestResponse::requestId)
                 .containsExactly(critical.getId(), normal.getId());
         assertThat(result.items().getFirst().alreadyOffered()).isTrue();
+        assertThat(result.items().getFirst().hospitalAddress()).isEqualTo("Private address");
+        assertThat(result.items().getFirst().additionalDetails()).isEqualTo("Shareable request details");
+        assertThat(result.items().get(1).additionalDetails()).isNull();
         assertThat(java.util.Arrays.stream(DonationRequestResponse.class.getRecordComponents())
                 .map(java.lang.reflect.RecordComponent::getName))
-                .doesNotContain("patientName", "contactPerson", "contactNumber", "hospitalAddress");
+                .doesNotContain("patientName", "contactPerson", "contactNumber")
+                .contains("hospitalAddress", "additionalDetails");
         assertThat(result.options().bloodGroups()).containsExactly("A+", "AB+");
         assertThat(result.options().cities()).containsExactly("City");
     }

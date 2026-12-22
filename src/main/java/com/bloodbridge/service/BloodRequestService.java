@@ -6,9 +6,11 @@ import com.bloodbridge.entity.BloodRequest;
 import com.bloodbridge.entity.Profile;
 import com.bloodbridge.exception.ApiException;
 import com.bloodbridge.repository.BloodRequestRepository;
+import com.bloodbridge.repository.DonorConnectionRepository;
 import com.bloodbridge.repository.ProfileRepository;
 import com.bloodbridge.security.AuthUser;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,20 +28,27 @@ public class BloodRequestService {
     private final BloodRequestRepository requestRepository;
     private final ProfileRepository profileRepository;
     private final NotificationService notificationService;
+    private final DonorConnectionRepository connectionRepository;
+    private final DonationCooldownService cooldownService;
 
+    @Autowired
     public BloodRequestService(BloodRequestRepository requestRepository,
+                               DonorConnectionRepository connectionRepository,
                                ProfileRepository profileRepository,
-                               NotificationService notificationService) {
+                               NotificationService notificationService,
+                               DonationCooldownService cooldownService) {
         this.requestRepository = requestRepository;
+        this.connectionRepository = connectionRepository;
         this.profileRepository = profileRepository;
         this.notificationService = notificationService;
+        this.cooldownService = cooldownService;
     }
 
     @Scheduled(cron = "0 * * * * *")
     @Transactional
     public void expireOverdueRequests() {
         List<BloodRequest> overdue = requestRepository.findByStatusInAndRequiredDateBeforeForUpdate(
-                List.copyOf(ACTIVE_STATUSES), LocalDate.now());
+                List.copyOf(ACTIVE_STATUSES), cooldownService.today());
         overdue.forEach(request -> changeStatus(request, "expired"));
     }
 
@@ -49,7 +58,7 @@ public class BloodRequestService {
         if (!input.consentGiven()) {
             throw ApiException.badRequest("Consent is required to submit a blood request");
         }
-        if (input.requiredDate().isBefore(LocalDate.now())) {
+        if (input.requiredDate().isBefore(cooldownService.today())) {
             throw ApiException.badRequest("Required date cannot be in the past");
         }
         BloodRequest request = new BloodRequest(UUID.randomUUID(), user.id(), input.patientName().trim(),
@@ -58,6 +67,10 @@ public class BloodRequestService {
                 input.unitsRequired(), input.contactPerson().trim(), input.contactNumber().trim(),
                 input.urgency().toLowerCase(Locale.ROOT), input.requiredDate(), "pending",
                 trimToNull(input.additionalDetails()), true, false);
+        request.setLatitude(input.latitude());
+        request.setLongitude(input.longitude());
+        request.setRadiusKm(input.radiusKm());
+        request.setShareAdditionalDetails(input.shareAdditionalDetails());
         BloodRequest saved = requestRepository.save(request);
         notificationService.create(profile.getId(), "Request submitted",
                 "Your blood request has been submitted.");
@@ -95,6 +108,31 @@ public class BloodRequestService {
             throw ApiException.badRequest("Owner may only cancel or fulfill a request");
         }
         return response(changeStatus(request, normalized));
+    }
+
+    @Transactional
+    public void deleteExpired(AuthUser user, UUID requestId) {
+        BloodRequest precheck = requestRepository.findById(requestId)
+                .orElseThrow(() -> ApiException.notFound("Blood request not found"));
+        requireOwnerOrAdmin(user, precheck);
+        String precheckStatus = precheck.getStatus().toLowerCase(Locale.ROOT);
+        boolean overdueActiveRequest = ACTIVE_STATUSES.contains(precheckStatus)
+                && precheck.getRequiredDate().isBefore(cooldownService.today());
+        if (!"expired".equals(precheckStatus) && !overdueActiveRequest) {
+            throw ApiException.conflict("Only expired blood requests can be deleted");
+        }
+        connectionRepository.findByRequestIdForUpdate(requestId);
+        BloodRequest request = findRequestForUpdate(requestId);
+        requireOwnerOrAdmin(user, request);
+        if (!"expired".equalsIgnoreCase(request.getStatus())) {
+            throw ApiException.conflict("Only expired blood requests can be deleted");
+        }
+        if (connectionRepository.countByRequestIdAndStatuses(requestId, List.of("accepted", "completed")) > 0) {
+            throw ApiException.conflict(
+                    "Requests with accepted or completed donor connections cannot be deleted");
+        }
+        connectionRepository.deleteAllByRequestId(requestId);
+        requestRepository.delete(request);
     }
 
     @Transactional
@@ -165,7 +203,7 @@ public class BloodRequestService {
 
     private BloodRequest expireIfPastDue(BloodRequest request) {
         if (ACTIVE_STATUSES.contains(request.getStatus().toLowerCase(Locale.ROOT))
-                && request.getRequiredDate().isBefore(LocalDate.now())) {
+                && request.getRequiredDate().isBefore(cooldownService.today())) {
             return changeStatus(request, "expired");
         }
         return request;
@@ -177,7 +215,8 @@ public class BloodRequestService {
                 request.getHospitalAddress(), request.getCity(), request.getLocality(),
                 request.getContactPerson(), request.getContactNumber(), request.getUrgency(),
                 request.getStatus(), request.isFlagged(), request.getRequiredDate(),
-                request.getAdditionalDetails(), request.isConsentGiven(), request.getCreatedAt());
+                request.getAdditionalDetails(), request.isConsentGiven(), request.getCreatedAt(),
+                request.getLatitude(), request.getLongitude(), request.getRadiusKm());
     }
 
     private static String trimToNull(String value) {

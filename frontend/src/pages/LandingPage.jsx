@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { formatDateOnly } from '../lib/date'
 import { Activity, ArrowRight, Heart, HeartHandshake, MapPin, ShieldCheck, Users } from 'lucide-react'
 import { api, getErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
@@ -95,6 +96,5 @@ function Step({ number, title, text }) {
   return <article className="step-card"><span className="step-number">{number}</span><h3>{title}</h3><p>{text}</p></article>
 }
 function formatDate(value) {
-  if (!value) return 'Date not specified'
-  return new Date(`${value}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  return formatDateOnly(value)
 }
